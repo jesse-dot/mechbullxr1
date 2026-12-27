@@ -2,14 +2,16 @@ import * as THREE from 'three';
 
 const ROPE_GRAB_RADIUS = 0.44;
 const DAMPED_PITCH_ROLL = 0.35;
+const THUMBSTICK_RECENTER_SECONDS = 1.0;
 
 export class BullRider {
-  constructor({ cameraRig, camera, controllers, renderer, onQuickRetry }) {
+  constructor({ cameraRig, camera, controllers, renderer, onQuickRetry, onRecenterSaddle }) {
     this.rig = cameraRig;
     this.camera = camera;
     this.controllers = controllers;
     this.renderer = renderer;
     this.onQuickRetry = onQuickRetry;
+    this.onRecenterSaddle = onRecenterSaddle;
 
     // Rider virtual lean for desktop fallback (X = roll lean, Z = pitch lean)
     this.desktopLean = new THREE.Vector2(0, 0);
@@ -23,9 +25,12 @@ export class BullRider {
     this.vrTriggerDown = [false, false];
     this.vrSqueezeDown = [false, false];
 
-    // Calibrated VR neutral head offset inside cameraRig
+    // Seated vs. Standing "Recenter Saddle" calibration
     this.neutralHeadLocal = new THREE.Vector3(0, 1.45, 0);
+    this.seatHeightOffset = -0.62;
     this.hasCalibratedHead = false;
+    this.thumbstickHoldTimer = 0;
+    this.thumbstickTriggered = false;
 
     // Desktop visible free-hand swipe sphere so desktop players can visually smack tokens
     this.desktopFreeHandMesh = new THREE.Mesh(
@@ -50,12 +55,27 @@ export class BullRider {
     this._targetQuat = new THREE.Quaternion();
     this._freeHandPositions = [];
 
+    // World pose snapshot for Ghost Rider recording & Jumbotron silhouette
+    this._poseHeadPos = new THREE.Vector3();
+    this._poseHeadQuat = new THREE.Quaternion();
+    this._poseLeftHandPos = new THREE.Vector3();
+    this._poseRightHandPos = new THREE.Vector3();
+    this._worldPose = {
+      headPos: this._poseHeadPos,
+      headQuat: this._poseHeadQuat,
+      leftHandPos: this._poseLeftHandPos,
+      rightHandPos: this._poseRightHandPos,
+    };
+
     this.prevHandsOnRope = 2;
+    this.prevBalanceError = 0;
     this.lastState = {
       handsOnRope: 2,
       freeHandRaised: false,
       styleMultiplier: 1,
       balanceError: 0,
+      balanceErrorDelta: 0,
+      clutchPullToCenter: false,
       centered: true,
       ropeGrabChanged: false,
       ropeGrabbedNow: false,
@@ -68,6 +88,10 @@ export class BullRider {
 
   _bindKeyboard() {
     window.addEventListener('keydown', (event) => {
+      // Do not hijack typing inside custom preset inputs
+      const tag = event.target?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+
       const code = event.code;
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(code)) {
         event.preventDefault();
@@ -80,6 +104,8 @@ export class BullRider {
           this.desktopSwipeTimer = 0.65;
         } else if (code === 'KeyR' && typeof this.onQuickRetry === 'function') {
           this.onQuickRetry();
+        } else if (code === 'KeyC') {
+          this.recenterSaddle();
         }
       }
       this.keys.add(code);
@@ -114,14 +140,56 @@ export class BullRider {
     return Boolean(this.renderer?.xr?.isPresenting);
   }
 
-  calibrateHead() {
+  // Seated vs. Standing calibration: locks current head height & X/Z as neutral (0, 0, 0) saddle center
+  recenterSaddle({ silent = false } = {}) {
     if (this.isVRPresenting()) {
       const xrCam = this.renderer.xr.getCamera();
       this.neutralHeadLocal.copy(xrCam.position);
+      // Dynamically adjust vertical saddle rig offset so both seated (~1.05m) and standing (~1.65m) feel natural
+      this.seatHeightOffset = THREE.MathUtils.clamp(0.76 - this.neutralHeadLocal.y, -1.2, 0.15);
       this.hasCalibratedHead = true;
+      if (!silent) {
+        this.triggerHaptics(0.75, 90, -1);
+      }
     } else {
       this.neutralHeadLocal.set(0, 1.45, 0);
+      this.seatHeightOffset = 0.0;
+      this.desktopLean.set(0, 0);
       this.hasCalibratedHead = true;
+    }
+
+    if (!silent && typeof this.onRecenterSaddle === 'function') {
+      this.onRecenterSaddle();
+    }
+  }
+
+  calibrateHead() {
+    this.recenterSaddle({ silent: true });
+  }
+
+  _pollThumbstickRecenter(dt) {
+    if (!this.isVRPresenting()) return;
+    const session = this.renderer.xr.getSession();
+    if (!session) return;
+
+    let thumbPressed = false;
+    for (const source of session.inputSources) {
+      const btn = source?.gamepad?.buttons?.[3];
+      if (btn?.pressed) {
+        thumbPressed = true;
+        break;
+      }
+    }
+
+    if (thumbPressed) {
+      this.thumbstickHoldTimer += dt;
+      if (this.thumbstickHoldTimer >= THUMBSTICK_RECENTER_SECONDS && !this.thumbstickTriggered) {
+        this.thumbstickTriggered = true;
+        this.recenterSaddle({ silent: false });
+      }
+    } else {
+      this.thumbstickHoldTimer = 0;
+      this.thumbstickTriggered = false;
     }
   }
 
@@ -132,17 +200,18 @@ export class BullRider {
     this.desktopSwipeTimer = 0;
     this.vrHandGrabbing = [false, false];
     this.prevHandsOnRope = this.isVRPresenting() ? 1 : 2;
-    this.calibrateHead();
+    this.prevBalanceError = 0;
+    if (!this.hasCalibratedHead) {
+      this.calibrateHead();
+    }
   }
 
   placeAtSpectatorSpot() {
     this.desktopFreeHandMesh.visible = false;
     if (this.isVRPresenting()) {
-      // Safe upright spectator position facing arena scoreboard & retry panel
       this.rig.position.set(0, 0, 3.2);
       this.rig.rotation.set(0, 0, 0);
     } else {
-      // Desktop preview camera at (0, 1.6, 2.8)
       this.rig.position.set(0, 0, 0);
       this.rig.rotation.set(0, 0, 0);
       this.camera.position.set(0, 1.6, 2.8);
@@ -170,7 +239,30 @@ export class BullRider {
     return this._freeHandPositions;
   }
 
+  getWorldPose() {
+    if (this.isVRPresenting()) {
+      const xrCam = this.renderer.xr.getCamera();
+      xrCam.getWorldPosition(this._poseHeadPos);
+      xrCam.getWorldQuaternion(this._poseHeadQuat);
+      this.controllers[0].getWorldPosition(this._poseLeftHandPos);
+      this.controllers[1].getWorldPosition(this._poseRightHandPos);
+    } else {
+      this.camera.getWorldPosition(this._poseHeadPos);
+      this.camera.getWorldQuaternion(this._poseHeadQuat);
+      // Desktop left hand near ropePoint, right hand either on rope or at desktopFreeHandMesh
+      this._poseLeftHandPos.copy(this._ropePos);
+      if (this.desktopFreeHandMesh.visible) {
+        this.desktopFreeHandMesh.getWorldPosition(this._poseRightHandPos);
+      } else {
+        this._poseRightHandPos.copy(this._ropePos);
+      }
+    }
+    return this._worldPose;
+  }
+
   update(dt, bull, bullTelemetry, state) {
+    this._pollThumbstickRecenter(dt);
+
     const isRidingOrCountdown = state === 'RIDING' || state === 'COUNTDOWN';
     if (!isRidingOrCountdown) {
       this.placeAtSpectatorSpot();
@@ -183,10 +275,10 @@ export class BullRider {
     bull.ropePoint.getWorldPosition(this._ropePos);
 
     // Anchor camera rig to saddleAnchor with FULL yaw and DAMPED pitch/roll (0.35x)
-    const seatHeightOffset = this.isVRPresenting() ? -0.62 : 0.0;
+    const activeSeatOffset = this.isVRPresenting() ? this.seatHeightOffset : 0.0;
     this.rig.position.set(
       this._saddlePos.x,
-      this._saddlePos.y + seatHeightOffset,
+      this._saddlePos.y + activeSeatOffset,
       this._saddlePos.z,
     );
 
@@ -212,7 +304,6 @@ export class BullRider {
       this.desktopLean.x = THREE.MathUtils.lerp(this.desktopLean.x, inputX, Math.min(1, dt * 8));
       this.desktopLean.y = THREE.MathUtils.lerp(this.desktopLean.y, inputZ, Math.min(1, dt * 8));
 
-      // Place desktop camera cleanly above the saddle looking forward over the bull's horns
       this.camera.position.set(
         this.desktopLean.x * 0.24,
         0.92 - Math.abs(this.desktopLean.x) * 0.04,
@@ -239,7 +330,7 @@ export class BullRider {
     if (this.isVRPresenting()) {
       const xrCam = this.renderer.xr.getCamera();
       this._headPos.copy(xrCam.position);
-      const headThresholdY = Math.max(1.15, this._headPos.y - 0.06);
+      const headThresholdY = Math.max(0.95, this._headPos.y - 0.06);
 
       this.controllers.forEach((ctrl, idx) => {
         ctrl.getWorldPosition(this._ctrlPos);
@@ -247,7 +338,6 @@ export class BullRider {
         const wantsGrab = this.vrSqueezeDown[idx] || this.vrTriggerDown[idx];
         const wasGrabbing = this.vrHandGrabbing[idx];
 
-        // Allow grabbing when hand is near rope and trigger/squeeze held (or keep latched slightly further)
         const grabRadius = wasGrabbing ? ROPE_GRAB_RADIUS * 1.3 : ROPE_GRAB_RADIUS;
         const isGrabbing = wantsGrab && distToRope <= grabRadius;
 
@@ -272,10 +362,6 @@ export class BullRider {
         }
       });
     } else {
-      // Desktop fallback:
-      // - Left hand toggles rope grab via Space (starts grabbed)
-      // - Right hand is on rope by default unless E is held/swiping (free hand raised)
-      //   or when left hand is released AND E is held -> hands-free 3x!
       const rightFree = this.desktopRightRaised || this.desktopSwipeTimer > 0;
       handsOnRope = (this.desktopLeftGrab ? 1 : 0) + (rightFree ? 0 : 1);
       freeHandRaised = rightFree;
@@ -302,10 +388,6 @@ export class BullRider {
 
     this.prevHandsOnRope = handsOnRope;
 
-    // Style Multiplier rules:
-    // - Both hands on rope: 1x (safer balance threshold)
-    // - 1 hand on rope + free hand raised above head height: 2x Style Multiplier
-    // - Hands-free (0 hands on rope): 3x Style Multiplier
     let styleMultiplier = 1;
     if (handsOnRope === 0) {
       styleMultiplier = 3;
@@ -313,7 +395,7 @@ export class BullRider {
       styleMultiplier = 2;
     }
 
-    // Balance tracking: rider counter-leans against bull pitch, roll, and centrifugal spin force
+    // Balance tracking relative to calibrated neutralHeadLocal
     let riderLeanX = this.desktopLean.x;
     let riderLeanZ = this.desktopLean.y;
     if (this.isVRPresenting()) {
@@ -324,7 +406,6 @@ export class BullRider {
       riderLeanZ = THREE.MathUtils.clamp(dz / 0.26, -1.2, 1.2);
     }
 
-    // Required counter-lean vector driven by bull roll/pitch + centrifugal spin torque
     const requiredLeanX = THREE.MathUtils.clamp(
       -bullTelemetry.roll * 1.45 - bullTelemetry.yawVelocity * 0.16,
       -1.15,
@@ -336,16 +417,23 @@ export class BullRider {
     const errZ = riderLeanZ - requiredLeanZ;
     const rawError = Math.hypot(errX, errZ);
 
-    // Two hands on rope provides wider balance forgiveness
     const gripStabilityFactor = handsOnRope === 2 ? 0.78 : handsOnRope === 1 ? 1.0 : 1.22;
     const balanceError = rawError * gripStabilityFactor;
+    const balanceErrorDelta = balanceError - this.prevBalanceError;
+    this.prevBalanceError = balanceError;
+
     const centered = balanceError < 0.48 * bullTelemetry.modeConfig.balanceTolerance;
+    // Detect rapid head/lean yank back toward neutral balance center for Second Chance clutch save
+    const clutchPullToCenter =
+      centered || balanceErrorDelta < -0.045 || Math.hypot(riderLeanX, riderLeanZ) < 0.22;
 
     this.lastState = {
       handsOnRope,
       freeHandRaised,
       styleMultiplier,
       balanceError,
+      balanceErrorDelta,
+      clutchPullToCenter,
       centered,
       ropeGrabChanged,
       ropeGrabbedNow,

@@ -1,9 +1,29 @@
 import * as THREE from 'three';
 import { ATTACK_LABELS } from './bull.js';
-import { MODES, createSeededRng } from './progression.js';
+import {
+  CUSTOM_DEFAULTS,
+  MODES,
+  createSeededRng,
+  encodePresetHash,
+  sanitizeCustomPreset,
+} from './progression.js';
+import { downloadShareCard } from './shareCard.js';
 
 export class GameManager {
-  constructor({ bull, rider, arena, events, hud, menu, audio, progression, vignette, dom }) {
+  constructor({
+    bull,
+    rider,
+    arena,
+    events,
+    hud,
+    menu,
+    audio,
+    progression,
+    vignette,
+    ghost,
+    jumbotron,
+    dom,
+  }) {
     this.bull = bull;
     this.rider = rider;
     this.arena = arena;
@@ -13,10 +33,13 @@ export class GameManager {
     this.audio = audio;
     this.progression = progression;
     this.vignette = vignette;
+    this.ghost = ghost;
+    this.jumbotron = jumbotron;
     this.dom = dom;
 
     this.state = 'MENU';
     this.modeId = 'pro';
+    this.customPreset = { ...CUSTOM_DEFAULTS };
 
     this.countdownTimer = 0;
     this.lastCountdownStep = 4;
@@ -26,6 +49,7 @@ export class GameManager {
     this.grip = 100;
     this.flow = 0;
     this.round = 1;
+    this.peakIntensity = 0;
     this.comboStreak = 0;
     this.comboBonus = 0;
     this.totalMultiplier = 1;
@@ -38,6 +62,13 @@ export class GameManager {
     this.doubleTimeTimer = 0;
     this.regrabTimer = 0;
 
+    // Two-Stage "Second Chance" Recovery state (triggers at <= 10% grip)
+    this.secondChanceActive = false;
+    this.secondChanceTimer = 0;
+    this.secondChanceCooldown = 0;
+    this.slipStartError = 0;
+    this.slipStartHands = 0;
+
     // Ejection slow-mo freeze-frame state
     this.ejecting = false;
     this.ejectionTimer = 0;
@@ -48,13 +79,20 @@ export class GameManager {
     this.noHandsTime = 0;
     this.prevStyleMultiplier = 1;
 
-    // Status message tracking
+    // Last ride summary for one-tap Share Card PNG
+    this.lastRideSummary = null;
+
     this.statusText = 'SELECT MODE & START';
     this.statusColor = '#38bdf8';
 
+    // Apply persisted skin & venue theme
     this.bull.applySkin(this.progression.getSelectedSkinId());
+    this.arena.setTheme(this.progression.getSelectedThemeId());
     this.bull.resetPose(this.modeId);
     this.menu.setMode(this.modeId);
+    this.menu.setCustomPreset(this.customPreset);
+    this.menu.setGhostEnabled(this.ghost?.isEnabled() ?? true);
+    this.menu.setThemeInfo(this.progression.getThemeInfo());
     this.menu.setState('MENU');
     this.rider.placeAtSpectatorSpot();
     this._syncDomHud(0.25);
@@ -63,12 +101,31 @@ export class GameManager {
   selectMode(modeId) {
     if (!MODES[modeId]) return;
     this.modeId = modeId;
-    this.bull.configureMode(modeId, this.progression.getDailyDate());
+    this.bull.configureMode(modeId, this.progression.getDailyDate(), this.customPreset);
     this.menu.setMode(modeId);
     if (this.state === 'MENU') {
       this.statusText = `${MODES[modeId].label} READY`;
       this._syncDomHud(this.bull.intensity);
     }
+  }
+
+  setCustomPreset(partial, { selectCustom = true, syncHash = true } = {}) {
+    this.customPreset = sanitizeCustomPreset({ ...this.customPreset, ...partial });
+    this.bull.setCustomPreset(this.customPreset);
+    this.menu.setCustomPreset(this.customPreset);
+    if (selectCustom) {
+      this.selectMode('custom');
+    } else if (this.modeId === 'custom') {
+      this.bull.configureMode('custom', this.progression.getDailyDate(), this.customPreset);
+    }
+    if (syncHash) {
+      try {
+        window.history.replaceState(null, '', encodePresetHash(this.customPreset));
+      } catch {
+        // Ignore history restrictions in sandboxed origins.
+      }
+    }
+    return this.customPreset;
   }
 
   selectSkin(skinId) {
@@ -78,6 +135,52 @@ export class GameManager {
         color: '#facc15',
       });
     }
+  }
+
+  selectTheme(themeId) {
+    if (this.progression.setSelectedTheme(themeId)) {
+      const info = this.progression.getThemeInfo(themeId);
+      this.arena.setTheme(info.id);
+      this.menu.setThemeInfo(info);
+      this.hud.spawnPopup(`VENUE: ${info.name.toUpperCase()}`, { color: '#38bdf8' });
+      return info;
+    }
+    return this.progression.getThemeInfo();
+  }
+
+  cycleTheme(direction = 1) {
+    const next = this.progression.cycleTheme(direction);
+    this.arena.setTheme(next.id);
+    this.menu.setThemeInfo(next);
+    this.hud.spawnPopup(`VENUE: ${next.name.toUpperCase()}`, { color: '#38bdf8' });
+    return next;
+  }
+
+  toggleGhost() {
+    if (!this.ghost) return false;
+    const enabled = this.ghost.toggleEnabled();
+    this.menu.setGhostEnabled(enabled);
+    this.hud.spawnPopup(enabled ? 'GHOST RIDER: ON' : 'GHOST RIDER: OFF', {
+      color: enabled ? '#22d3ee' : '#94a3b8',
+    });
+    return enabled;
+  }
+
+  recenterSaddle() {
+    this.rider.recenterSaddle({ silent: true });
+    this.rider.triggerHaptics(0.75, 90, -1);
+    this.audio.playButtonClick();
+    this.hud.spawnPopup('SADDLE RECENTERED!', { color: '#4ade80' });
+  }
+
+  downloadLastShareCard() {
+    if (!this.lastRideSummary) return { ok: false };
+    const result = downloadShareCard(this.lastRideSummary);
+    if (result.ok) {
+      this.audio.playAchievementFanfare();
+      this.hud.spawnPopup('SHARE CARD SAVED!', { color: '#4ade80' });
+    }
+    return result;
   }
 
   startRide() {
@@ -91,6 +194,7 @@ export class GameManager {
     this.grip = 100;
     this.flow = 0;
     this.round = 1;
+    this.peakIntensity = 0;
     this.comboStreak = 0;
     this.comboBonus = 0;
     this.totalMultiplier = 1;
@@ -102,6 +206,11 @@ export class GameManager {
     this.chalkShieldTimer = 0;
     this.doubleTimeTimer = 0;
     this.regrabTimer = 0;
+
+    this.secondChanceActive = false;
+    this.secondChanceTimer = 0;
+    this.secondChanceCooldown = 0;
+
     this.ejecting = false;
     this.ejectionTimer = 0;
 
@@ -111,8 +220,10 @@ export class GameManager {
     this.prevStyleMultiplier = 1;
 
     const dailyDate = this.progression.getDailyDate();
+    this.bull.setCustomPreset(this.customPreset);
     this.bull.resetPose(this.modeId);
-    this.bull.configureMode(this.modeId, dailyDate);
+    this.bull.configureMode(this.modeId, dailyDate, this.customPreset);
+    this.peakIntensity = this.bull.intensity;
     this.rider.resetForRide();
 
     const tokenRng =
@@ -120,6 +231,7 @@ export class GameManager {
         ? createSeededRng(`mechbull-tokens-${dailyDate}`)
         : Math.random;
     this.events.reset(tokenRng);
+    this.ghost?.stopRide();
 
     this.arena.setRoundMood(1, false);
     this.menu.setState('COUNTDOWN');
@@ -134,6 +246,8 @@ export class GameManager {
     this.state = 'MENU';
     this.ejecting = false;
     this.ejectionTimer = 0;
+    this.secondChanceActive = false;
+    this.secondChanceTimer = 0;
     this.feverActive = false;
     this.regrabTimer = 0;
     this.grip = 100;
@@ -144,6 +258,8 @@ export class GameManager {
     this.totalMultiplier = 1;
 
     this.events.reset();
+    this.ghost?.stopRide();
+    this.jumbotron?.updateRiderSilhouette(false, null);
     this.hud.clearPopups();
     this.bull.resetPose(this.modeId);
     this.arena.setRoundMood(1, false);
@@ -154,10 +270,42 @@ export class GameManager {
     this._syncDomHud(this.bull.intensity);
   }
 
+  _triggerSecondChance(riderState) {
+    this.secondChanceActive = true;
+    this.secondChanceTimer = 0.5;
+    this.slipStartError = riderState.balanceError;
+    this.slipStartHands = riderState.handsOnRope;
+    this.grip = Math.max(2, Math.min(10, this.grip));
+    this.statusText = 'HOLD ON! RECENTER OR GRAB!';
+    this.statusColor = '#ff5722';
+
+    this.audio.playSlipWarning();
+    this.rider.triggerHaptics(0.9, 130, -1);
+    this.hud.spawnPopup('HOLD ON!', { color: '#ff5722', scale: 1.35 });
+  }
+
+  _completeClutchSave() {
+    this.secondChanceActive = false;
+    this.secondChanceTimer = 0;
+    this.secondChanceCooldown = 4.5;
+    this.regrabTimer = 0;
+    this.grip = 28;
+    this.score += 100;
+    this.statusText = 'CLUTCH SAVE! +100';
+    this.statusColor = '#4ade80';
+
+    this.audio.playClutchSave();
+    this.rider.triggerHaptics(0.8, 90, -1);
+    this.arena.exciteCrowd(1.0);
+    this.hud.spawnPopup('SAVED! +100', { color: '#4ade80', scale: 1.3 });
+  }
+
   _beginEjection() {
     if (this.ejecting) return;
     this.ejecting = true;
     this.ejectionTimer = 0.58;
+    this.secondChanceActive = false;
+    this.secondChanceTimer = 0;
     this.grip = 0;
     this.feverActive = false;
     this.statusText = 'BUCKED OFF!';
@@ -170,11 +318,22 @@ export class GameManager {
     this.hud.spawnPopup('BUCKED OFF!', { color: '#ef4444', scale: 1.25 });
   }
 
-  _finishEjectionToResults() {
+  _finishRideToResults({ victory = false } = {}) {
     this.ejecting = false;
+    this.secondChanceActive = false;
     this.state = 'RESULTS';
     this.events.reset();
     this.arena.setRoundMood(1, false);
+    this.jumbotron?.updateRiderSilhouette(false, null);
+
+    if (victory) {
+      this.audio.stopMechanicalHum();
+      this.audio.playAchievementFanfare();
+      this.arena.triggerConfettiBurst(new THREE.Vector3(0, 4.6, 0), 110);
+      this.hud.spawnPopup('RIDE COMPLETE!', { color: '#4ade80', scale: 1.35 });
+    }
+
+    const savedGhost = this.ghost?.finishRide(this.modeId, this.score, this.rideTime) ?? false;
 
     const record = this.progression.recordRide({
       mode: this.modeId,
@@ -196,23 +355,37 @@ export class GameManager {
       }
     }
 
+    const themeInfo = this.progression.getThemeInfo();
     const summary = {
       mode: this.modeId,
+      modeLabel: MODES[this.modeId]?.label ?? 'PRO',
+      themeId: themeInfo.id,
+      themeName: themeInfo.name,
       score: this.score,
       time: this.rideTime,
       round: this.round,
+      peakIntensity: this.peakIntensity,
       tokensCollected: this.tokensCollected,
+      victory,
+      savedGhost,
       isNewBestScore: record.isNewBestScore,
       isNewBestTime: record.isNewBestTime,
       newlyUnlockedSkins: record.newlyUnlockedSkins,
       newlyUnlockedAchievements: record.newlyUnlockedAchievements,
+      unlockedAchievementIds: this.progression.getUnlockedAchievements().map((a) => a.id),
+      date: this.progression.getDailyDate(),
+      presetHash: this.modeId === 'custom' ? encodePresetHash(this.customPreset) : null,
     };
+    this.lastRideSummary = summary;
 
-    // Safely step VR rig back to (0, 0, 3.2) facing scoreboard & Retry panel
     this.rider.placeAtSpectatorSpot();
     this.menu.setState('RESULTS', summary);
-    this.statusText = record.isNewBestScore ? 'NEW HIGH SCORE!' : 'RIDE COMPLETE';
-    this.statusColor = record.isNewBestScore ? '#facc15' : '#f43f5e';
+    this.statusText = victory
+      ? 'CUSTOM RIDE CLEARED!'
+      : record.isNewBestScore
+        ? 'NEW HIGH SCORE!'
+        : 'RIDE COMPLETE';
+    this.statusColor = victory || record.isNewBestScore ? '#facc15' : '#f43f5e';
     this._syncDomHud(0);
   }
 
@@ -256,6 +429,9 @@ export class GameManager {
       this.grip = Math.min(100, this.grip + 35);
       this.chalkShieldTimer = 2.8;
       this.regrabTimer = 0;
+      if (this.secondChanceActive) {
+        this._completeClutchSave();
+      }
     } else if (tokenEvent.type === 'horseshoe') {
       this.score += 250 * Math.max(1, this.totalMultiplier * 0.5);
       this.flow = Math.min(100, this.flow + 28);
@@ -279,7 +455,7 @@ export class GameManager {
   update(dt) {
     const safeDt = Math.min(dt, 0.05);
 
-    // 1. Handle slow-mo ejection freeze-frame transition
+    // 1. Ejection slow-mo freeze-frame transition
     if (this.ejecting) {
       this.ejectionTimer -= safeDt;
       const telemetry = this.bull.update(safeDt, {
@@ -288,10 +464,10 @@ export class GameManager {
         timeScale: 0.12,
       });
       this.arena.update(safeDt * 0.45);
-      this.vignette.update(safeDt, 0);
+      this.vignette.update(safeDt, 0, { warningActive: false });
       this._updateHud(safeDt, telemetry);
       if (this.ejectionTimer <= 0) {
-        this._finishEjectionToResults();
+        this._finishRideToResults({ victory: false });
       }
       return;
     }
@@ -309,15 +485,19 @@ export class GameManager {
 
       const telemetry = this.bull.update(safeDt, { active: false, countdown: true });
       this.rider.update(safeDt, this.bull, telemetry, 'COUNTDOWN');
+      this.jumbotron?.updateRiderSilhouette(true, this.rider.getWorldPose());
       this.audio.updateMechanicalHum(0.25, false);
       this.arena.update(safeDt);
-      this.vignette.update(safeDt, 0);
+      this.vignette.update(safeDt, 0, { warningActive: false });
       this._updateHud(safeDt, telemetry);
       this._syncDomHud(telemetry.intensity);
 
       if (this.countdownTimer <= 0) {
         this.state = 'RIDING';
-        this.rider.calibrateHead();
+        if (!this.rider.hasCalibratedHead) {
+          this.rider.calibrateHead();
+        }
+        this.ghost?.startRide(this.modeId);
         this.audio.playStartHorn();
         this.arena.exciteCrowd(0.9);
         this.hud.spawnPopup('RIDE ON!', { color: '#22c55e', scale: 1.35 });
@@ -332,13 +512,17 @@ export class GameManager {
       const telemetry = this.bull.update(safeDt, { active: false, countdown: false });
       this.rider.update(safeDt, this.bull, telemetry, this.state);
       this.arena.update(safeDt);
-      this.vignette.update(safeDt, 0);
+      this.vignette.update(safeDt, 0, { warningActive: false });
       this._updateHud(safeDt, telemetry);
       return;
     }
 
     // 4. Active RIDING Phase
-    const timeScale = this.feverActive ? 0.88 : 1.0;
+    if (this.secondChanceCooldown > 0) {
+      this.secondChanceCooldown = Math.max(0, this.secondChanceCooldown - safeDt);
+    }
+
+    const timeScale = this.secondChanceActive ? 0.32 : this.feverActive ? 0.88 : 1.0;
     const telemetry = this.bull.update(safeDt, {
       active: true,
       feverActive: this.feverActive,
@@ -346,7 +530,13 @@ export class GameManager {
     });
     const riderState = this.rider.update(safeDt, this.bull, telemetry, 'RIDING');
 
+    // Update Ghost Rider recording/playback & Jumbotron silhouette
+    const worldPose = this.rider.getWorldPose();
+    this.ghost?.update(safeDt, this.rideTime, worldPose);
+    this.jumbotron?.updateRiderSilhouette(true, worldPose);
+
     this.rideTime += safeDt;
+    this.peakIntensity = Math.max(this.peakIntensity, telemetry.intensity);
     this.audio.updateMechanicalHum(telemetry.intensity, this.feverActive);
 
     if (riderState.ropeGrabChanged) {
@@ -372,7 +562,7 @@ export class GameManager {
       this.audio.playKickThump();
       this.arena.triggerDustPuff(new THREE.Vector3(0, 0.3, 0), 10);
       this.rider.triggerHaptics(0.75, 75, -1);
-      if (this.chalkShieldTimer <= 0 && !riderState.centered) {
+      if (this.chalkShieldTimer <= 0 && !riderState.centered && !this.secondChanceActive) {
         this.grip = Math.max(0, this.grip - (5.5 + telemetry.intensity * 4.5));
       }
     }
@@ -393,53 +583,81 @@ export class GameManager {
     }
     this.prevStyleMultiplier = riderState.styleMultiplier;
 
-    // Active Powerup Timers
     if (this.chalkShieldTimer > 0) this.chalkShieldTimer = Math.max(0, this.chalkShieldTimer - safeDt);
     if (this.doubleTimeTimer > 0) this.doubleTimeTimer = Math.max(0, this.doubleTimeTimer - safeDt);
 
-    // Balance, Grip Drain & 3-Second Re-Grab Recovery
-    const tolerance = telemetry.modeConfig.balanceTolerance * 0.56;
-    const excessError = Math.max(0, riderState.balanceError - tolerance);
+    // Two-Stage "Second Chance" Recovery Handling
+    if (this.secondChanceActive) {
+      this.secondChanceTimer -= safeDt;
+      const pulledCenter =
+        riderState.clutchPullToCenter || riderState.balanceError < this.slipStartError - 0.1;
+      const grabbedRope =
+        riderState.ropeGrabbedNow || riderState.handsOnRope > this.slipStartHands;
 
-    // Trigger 3-second re-grab recovery if player loses balance while off the rope or slips critically
-    if (riderState.handsOnRope === 0 && (excessError > 0.14 || this.grip < 26)) {
-      if (this.regrabTimer <= 0) {
-        this.regrabTimer = 3.0;
-        this.hud.spawnPopup('RE-GRAB ROPE!', { color: '#ef4444', scale: 1.15 });
+      if (pulledCenter || grabbedRope) {
+        this._completeClutchSave();
+      } else if (this.secondChanceTimer <= 0) {
+        this._beginEjection();
+        return;
       }
-    }
+    } else {
+      // Balance, Grip Drain & 3-Second Re-Grab Recovery
+      const tolerance = telemetry.modeConfig.balanceTolerance * 0.56;
+      const excessError = Math.max(0, riderState.balanceError - tolerance);
 
-    if (this.regrabTimer > 0) {
-      if (riderState.handsOnRope >= 1) {
-        // Successful re-grab recovery!
-        this.regrabTimer = 0;
-        this.grip = Math.min(100, this.grip + 15);
-        this.hud.spawnPopup('SAVED! +15% GRIP', { color: '#22c55e' });
-        this.rider.triggerHaptics(0.8, 80, -1);
-      } else {
-        this.regrabTimer -= safeDt;
+      if (riderState.handsOnRope === 0 && (excessError > 0.14 || this.grip < 26)) {
         if (this.regrabTimer <= 0) {
-          this._beginEjection();
-          return;
+          this.regrabTimer = 3.0;
+          this.hud.spawnPopup('RE-GRAB ROPE!', { color: '#ef4444', scale: 1.15 });
         }
       }
-    }
 
-    if (this.chalkShieldTimer <= 0) {
-      if (excessError > 0) {
-        const handsRisk = riderState.handsOnRope === 0 ? 1.45 : riderState.handsOnRope === 1 ? 1.1 : 0.82;
-        const drainRate = (11 + excessError * 28) * (0.75 + telemetry.intensity * 0.55) * handsRisk;
-        this.grip = Math.max(0, this.grip - drainRate * safeDt);
-      } else if (riderState.handsOnRope >= 1 && riderState.centered) {
-        // Gentle stamina recovery when tightly centered with a hand on the rope
-        this.grip = Math.min(100, this.grip + 4.2 * safeDt);
+      if (this.regrabTimer > 0) {
+        if (riderState.handsOnRope >= 1) {
+          this.regrabTimer = 0;
+          this.grip = Math.min(100, this.grip + 15);
+          this.hud.spawnPopup('SAVED! +15% GRIP', { color: '#22c55e' });
+          this.rider.triggerHaptics(0.8, 80, -1);
+        } else {
+          this.regrabTimer -= safeDt;
+          if (this.regrabTimer <= 0) {
+            this._beginEjection();
+            return;
+          }
+        }
+      }
+
+      if (this.chalkShieldTimer <= 0) {
+        if (excessError > 0) {
+          const handsRisk = riderState.handsOnRope === 0 ? 1.45 : riderState.handsOnRope === 1 ? 1.1 : 0.82;
+          const drainRate = (11 + excessError * 28) * (0.75 + telemetry.intensity * 0.55) * handsRisk;
+          this.grip = Math.max(0, this.grip - drainRate * safeDt);
+        } else if (riderState.handsOnRope >= 1 && riderState.centered) {
+          this.grip = Math.min(100, this.grip + 4.2 * safeDt);
+        }
+      }
+
+      // Trigger Two-Stage Second Chance Slip Warning when grip hits <= 10%
+      if (this.grip <= 10 && this.secondChanceCooldown <= 0) {
+        this._triggerSecondChance(riderState);
+      } else if (this.grip <= 0) {
+        this._beginEjection();
+        return;
       }
     }
 
-    this.bull.setRopeGlow(riderState.handsOnRope > 0, this.regrabTimer > 0 || this.grip < 30);
+    this.bull.setRopeGlow(
+      riderState.handsOnRope > 0,
+      this.secondChanceActive || this.regrabTimer > 0 || this.grip < 30,
+    );
 
-    if (this.grip <= 0) {
-      this._beginEjection();
+    // Custom Ride Duration Victory Check
+    if (
+      this.modeId === 'custom' &&
+      this.customPreset.duration > 0 &&
+      this.rideTime >= this.customPreset.duration
+    ) {
+      this._finishRideToResults({ victory: true });
       return;
     }
 
@@ -511,11 +729,13 @@ export class GameManager {
       this._handleTokenCollected(tokenEvent);
     }
 
-    // Live achievement & skin unlock check
     this._handleLiveUnlocks();
 
     // Update Status Banner
-    if (this.regrabTimer > 0) {
+    if (this.secondChanceActive) {
+      this.statusText = `HOLD ON! (${this.secondChanceTimer.toFixed(2)}s)`;
+      this.statusColor = '#ff5722';
+    } else if (this.regrabTimer > 0) {
       this.statusText = `RE-GRAB ROPE! ${this.regrabTimer.toFixed(1)}s`;
       this.statusColor = '#ef4444';
     } else if (telemetry.activeAttack) {
@@ -542,7 +762,9 @@ export class GameManager {
     }
 
     this.arena.update(safeDt);
-    this.vignette.update(safeDt, telemetry.yawVelocity);
+    this.vignette.update(safeDt, telemetry.yawVelocity, {
+      warningActive: this.secondChanceActive,
+    });
     this._updateHud(safeDt, telemetry);
     this._syncDomHud(telemetry.intensity);
   }
@@ -560,7 +782,7 @@ export class GameManager {
       feverActive: this.feverActive,
       feverTimer: this.feverTimer,
       chalkShieldActive: this.chalkShieldTimer > 0,
-      regrabTimer: this.regrabTimer,
+      regrabTimer: this.secondChanceActive ? this.secondChanceTimer : this.regrabTimer,
       handsOnRope: this.rider.lastState.handsOnRope,
       freeHandRaised: this.rider.lastState.freeHandRaised,
       statusText: this.statusText,
@@ -593,6 +815,10 @@ export class GameManager {
       this.dom.startBtn.textContent =
         this.state === 'RESULTS' ? 'Retry Ride (R)' : this.state === 'RIDING' ? 'Riding...' : 'Start Ride';
       this.dom.startBtn.disabled = this.state === 'COUNTDOWN' || this.state === 'RIDING';
+    }
+    if (this.dom.shareCardBtn) {
+      this.dom.shareCardBtn.disabled = !this.lastRideSummary;
+      this.dom.shareCardBtn.hidden = this.state !== 'RESULTS' && !this.lastRideSummary;
     }
   }
 }

@@ -178,10 +178,10 @@ export class DiegeticHUD {
     ctx.stroke();
 
     ctx.fillStyle = color;
-    ctx.font = '900 42px system-ui, sans-serif';
+    ctx.font = '900 38px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, 256, 66);
+    ctx.fillText(text, 256, 66, 440);
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;

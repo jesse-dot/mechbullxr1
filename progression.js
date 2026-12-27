@@ -49,7 +49,92 @@ export const MODES = {
     attackMaxInterval: 6.5,
     scoreRate: 75,
   },
+  custom: {
+    id: 'custom',
+    label: 'CUSTOM',
+    subtitle: 'Sandbox Ride Builder',
+    baseIntensity: 0.45,
+    rampRate: 0.022,
+    maxIntensity: 1.25,
+    balanceTolerance: 1.0,
+    attackMinInterval: 4.5,
+    attackMaxInterval: 7.0,
+    scoreRate: 65,
+  },
 };
+
+export const ARENA_THEMES = [
+  { id: 'dusk', name: 'County Fair Dusk', shortName: 'FAIR DUSK' },
+  { id: 'cyber', name: 'Cyber Rodeo Dome', shortName: 'CYBER DOME' },
+  { id: 'storm', name: 'Stormy Stadium', shortName: 'STORM ARENA' },
+];
+
+export const RAMP_PROFILES = [
+  { id: 'smooth', label: 'Smooth' },
+  { id: 'heavy', label: 'Heavy Galaxy' },
+  { id: 'instant', label: 'Instant Arcade' },
+];
+
+export const DURATION_OPTIONS = [0, 15, 30, 45, 60];
+
+export const CUSTOM_DEFAULTS = {
+  spin: 1.0,
+  buck: 1.0,
+  freq: 1.0,
+  ramp: 'smooth',
+  duration: 0,
+};
+
+export function sanitizeCustomPreset(raw = {}) {
+  const clamp = (val, min, max, fallback) => {
+    const num = Number(val);
+    if (!Number.isFinite(num)) return fallback;
+    return Math.round(Math.min(max, Math.max(min, num)) * 10) / 10;
+  };
+  const rampIds = new Set(RAMP_PROFILES.map((p) => p.id));
+  const rawDur = Number(raw.duration ?? raw.dur);
+  const duration = DURATION_OPTIONS.includes(rawDur)
+    ? rawDur
+    : Number.isFinite(rawDur) && rawDur > 0
+      ? Math.min(120, Math.max(10, Math.round(rawDur)))
+      : 0;
+
+  return {
+    spin: clamp(raw.spin, 0.5, 2.0, CUSTOM_DEFAULTS.spin),
+    buck: clamp(raw.buck, 0.5, 2.0, CUSTOM_DEFAULTS.buck),
+    freq: clamp(raw.freq, 0.4, 2.0, CUSTOM_DEFAULTS.freq),
+    ramp: rampIds.has(raw.ramp) ? raw.ramp : CUSTOM_DEFAULTS.ramp,
+    duration,
+  };
+}
+
+export function encodePresetHash(preset) {
+  const clean = sanitizeCustomPreset(preset);
+  const parts = [
+    `spin=${clean.spin.toFixed(1)}`,
+    `buck=${clean.buck.toFixed(1)}`,
+    `freq=${clean.freq.toFixed(1)}`,
+    `ramp=${clean.ramp}`,
+  ];
+  if (clean.duration > 0) {
+    parts.push(`dur=${clean.duration}`);
+  }
+  return `#preset=${parts.join('&')}`;
+}
+
+export function parsePresetHash(hashString = window.location.hash) {
+  if (!hashString || !hashString.startsWith('#preset=')) return null;
+  const query = hashString.slice('#preset='.length);
+  if (!query) return null;
+  const params = new URLSearchParams(query);
+  return sanitizeCustomPreset({
+    spin: params.get('spin') ?? CUSTOM_DEFAULTS.spin,
+    buck: params.get('buck') ?? CUSTOM_DEFAULTS.buck,
+    freq: params.get('freq') ?? CUSTOM_DEFAULTS.freq,
+    ramp: params.get('ramp') ?? CUSTOM_DEFAULTS.ramp,
+    duration: params.get('dur') ?? params.get('duration') ?? CUSTOM_DEFAULTS.duration,
+  });
+}
 
 export const BULL_SKINS = [
   {
@@ -159,6 +244,7 @@ export function createSeededRng(seedString) {
 function createDefaultState() {
   return {
     selectedSkin: 'classic',
+    selectedTheme: 'dusk',
     unlockedSkins: ['classic'],
     unlockedAchievements: [],
     highScores: {
@@ -166,12 +252,14 @@ function createDefaultState() {
       pro: [],
       mad_bull: [],
       daily: [],
+      custom: [],
     },
     bestTimes: {
       rookie: 0,
       pro: 0,
       mad_bull: 0,
       daily: 0,
+      custom: 0,
     },
     dailyBest: {
       date: getDailyDateString(),
@@ -196,6 +284,9 @@ export class ProgressionManager {
       return {
         ...fallback,
         ...parsed,
+        selectedTheme: ARENA_THEMES.some((t) => t.id === parsed.selectedTheme)
+          ? parsed.selectedTheme
+          : 'dusk',
         unlockedSkins: Array.isArray(parsed.unlockedSkins)
           ? Array.from(new Set(['classic', ...parsed.unlockedSkins]))
           : ['classic'],
@@ -218,6 +309,28 @@ export class ProgressionManager {
     } catch {
       return fallback;
     }
+  }
+
+  getSelectedThemeId() {
+    return this.state.selectedTheme || 'dusk';
+  }
+
+  getThemeInfo(themeId = this.getSelectedThemeId()) {
+    return ARENA_THEMES.find((t) => t.id === themeId) ?? ARENA_THEMES[0];
+  }
+
+  setSelectedTheme(themeId) {
+    if (!ARENA_THEMES.some((t) => t.id === themeId)) return false;
+    this.state.selectedTheme = themeId;
+    this._save();
+    return true;
+  }
+
+  cycleTheme(direction = 1) {
+    const idx = ARENA_THEMES.findIndex((t) => t.id === this.getSelectedThemeId());
+    const next = ARENA_THEMES[(idx + direction + ARENA_THEMES.length) % ARENA_THEMES.length];
+    this.setSelectedTheme(next.id);
+    return next;
   }
 
   _save() {

@@ -8,13 +8,14 @@
   <style>
     :root {
       color-scheme: dark;
-      --bg-panel: rgba(11, 17, 32, 0.82);
+      --bg-panel: rgba(11, 17, 32, 0.84);
       --border-panel: rgba(250, 204, 21, 0.42);
       --text-primary: #f8fafc;
       --text-muted: #94a3b8;
       --accent-gold: #facc15;
       --accent-cyan: #38bdf8;
       --accent-green: #22c55e;
+      --accent-teal: #14b8a6;
       --accent-red: #ef4444;
     }
 
@@ -46,11 +47,13 @@
       top: 14px;
       left: 14px;
       z-index: 10;
-      width: min(350px, calc(100vw - 28px));
+      width: min(358px, calc(100vw - 28px));
+      max-height: calc(100vh - 28px);
+      overflow-y: auto;
       background: var(--bg-panel);
       border: 1px solid var(--border-panel);
       border-radius: 14px;
-      padding: 14px 16px;
+      padding: 13px 15px;
       backdrop-filter: blur(10px);
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
       pointer-events: auto;
@@ -65,9 +68,9 @@
       align-items: baseline;
       justify-content: space-between;
       gap: 8px;
-      margin-bottom: 10px;
+      margin-bottom: 9px;
       border-bottom: 1px solid rgba(148, 163, 184, 0.22);
-      padding-bottom: 8px;
+      padding-bottom: 7px;
     }
 
     .hud-header h1 {
@@ -89,20 +92,20 @@
     .hud-grid {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
-      gap: 8px;
-      margin-bottom: 10px;
+      gap: 7px;
+      margin-bottom: 8px;
     }
 
     .stat-card {
       background: rgba(15, 23, 42, 0.72);
       border: 1px solid rgba(148, 163, 184, 0.18);
       border-radius: 10px;
-      padding: 7px 8px;
+      padding: 6px 8px;
     }
 
     .stat-label {
       display: block;
-      font-size: 0.65rem;
+      font-size: 0.64rem;
       font-weight: 700;
       color: var(--text-muted);
       letter-spacing: 0.08em;
@@ -112,7 +115,7 @@
     .stat-value {
       display: block;
       margin-top: 2px;
-      font-size: 1.05rem;
+      font-size: 1.02rem;
       font-weight: 800;
       font-variant-numeric: tabular-nums;
       color: var(--text-primary);
@@ -123,8 +126,8 @@
       justify-content: space-between;
       align-items: center;
       gap: 8px;
-      margin-bottom: 10px;
-      padding: 7px 10px;
+      margin-bottom: 8px;
+      padding: 6px 10px;
       border-radius: 9px;
       background: rgba(15, 23, 42, 0.72);
       font-size: 0.82rem;
@@ -138,29 +141,32 @@
 
     .hud-actions {
       display: flex;
-      gap: 8px;
-      margin-bottom: 10px;
+      gap: 7px;
+      margin-bottom: 8px;
     }
 
-    .hud-actions button {
+    .hud-actions button,
+    .util-btn {
       flex: 1;
       appearance: none;
       border: 1px solid transparent;
-      border-radius: 10px;
-      padding: 9px 12px;
-      font-size: 0.85rem;
+      border-radius: 9px;
+      padding: 8px 10px;
+      font-size: 0.82rem;
       font-weight: 800;
-      letter-spacing: 0.03em;
+      letter-spacing: 0.02em;
       cursor: pointer;
       transition: transform 0.12s ease, opacity 0.15s ease, background-color 0.15s ease;
     }
 
-    .hud-actions button:active:not(:disabled) {
+    .hud-actions button:active:not(:disabled),
+    .util-btn:active:not(:disabled) {
       transform: scale(0.97);
     }
 
-    .hud-actions button:disabled {
-      opacity: 0.55;
+    .hud-actions button:disabled,
+    .util-btn:disabled {
+      opacity: 0.52;
       cursor: not-allowed;
     }
 
@@ -175,27 +181,41 @@
       color: var(--text-primary);
     }
 
-    .audio-controls {
+    #shareCardBtn {
+      width: 100%;
+      margin-bottom: 8px;
+      background: linear-gradient(135deg, #facc15, #f59e0b);
+      color: #1c1917;
+      border-color: rgba(254, 240, 138, 0.6);
+    }
+
+    #shareCardBtn[hidden] {
+      display: none;
+    }
+
+    .audio-controls,
+    .utility-row {
       display: flex;
       align-items: center;
-      gap: 8px;
-      margin-bottom: 10px;
-      padding: 7px 10px;
+      gap: 7px;
+      margin-bottom: 8px;
+      padding: 6px 9px;
       border-radius: 9px;
       background: rgba(15, 23, 42, 0.72);
       border: 1px solid rgba(148, 163, 184, 0.18);
     }
 
-    #muteBtn {
+    #muteBtn,
+    .chip-btn {
       appearance: none;
       border: 1px solid rgba(56, 189, 248, 0.45);
       border-radius: 7px;
       background: rgba(30, 41, 59, 0.92);
       color: var(--text-primary);
-      padding: 5px 9px;
-      font-size: 0.75rem;
+      padding: 5px 8px;
+      font-size: 0.73rem;
       font-weight: 800;
-      letter-spacing: 0.03em;
+      letter-spacing: 0.02em;
       cursor: pointer;
       white-space: nowrap;
       transition: background-color 0.15s ease, border-color 0.15s ease;
@@ -207,12 +227,30 @@
       color: #fecaca;
     }
 
+    #ghostBtn[aria-pressed="false"] {
+      border-color: rgba(148, 163, 184, 0.35);
+      color: var(--text-muted);
+    }
+
+    #themeSelect {
+      flex: 1;
+      min-width: 0;
+      background: rgba(30, 41, 59, 0.95);
+      color: var(--text-primary);
+      border: 1px solid rgba(192, 132, 252, 0.45);
+      border-radius: 7px;
+      padding: 4px 6px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
     .volume-label {
       display: flex;
       align-items: center;
       gap: 6px;
       flex: 1;
-      font-size: 0.7rem;
+      font-size: 0.69rem;
       font-weight: 700;
       color: var(--text-muted);
       letter-spacing: 0.06em;
@@ -221,7 +259,7 @@
 
     #volumeSlider {
       flex: 1;
-      min-width: 72px;
+      min-width: 70px;
       accent-color: var(--accent-gold);
       cursor: pointer;
     }
@@ -234,9 +272,76 @@
       font-weight: 800;
     }
 
+    #customBuilderPanel {
+      margin-bottom: 8px;
+      border-radius: 9px;
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid rgba(20, 184, 166, 0.4);
+      padding: 6px 10px;
+    }
+
+    #customBuilderPanel summary {
+      font-size: 0.76rem;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      color: #5eead4;
+      text-transform: uppercase;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .builder-body {
+      margin-top: 8px;
+      display: grid;
+      gap: 7px;
+    }
+
+    .builder-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.73rem;
+      color: #cbd5e1;
+    }
+
+    .builder-row input[type="range"] {
+      flex: 1;
+      accent-color: var(--accent-teal);
+    }
+
+    .builder-row select {
+      background: rgba(30, 41, 59, 0.95);
+      color: var(--text-primary);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 6px;
+      padding: 3px 6px;
+      font-size: 0.73rem;
+      font-weight: 700;
+    }
+
+    .builder-val {
+      min-width: 34px;
+      text-align: right;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      color: #5eead4;
+    }
+
+    #copyPresetBtn {
+      background: rgba(20, 184, 166, 0.22);
+      border: 1px solid rgba(45, 212, 191, 0.55);
+      color: #99f6e4;
+      padding: 6px 8px;
+      border-radius: 7px;
+      font-size: 0.75rem;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
     .controls-legend {
       margin: 0;
-      font-size: 0.74rem;
+      font-size: 0.72rem;
       line-height: 1.45;
       color: var(--text-muted);
     }
@@ -249,7 +354,7 @@
       background: rgba(30, 41, 59, 0.9);
       color: var(--text-primary);
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 0.7rem;
+      font-size: 0.69rem;
     }
   </style>
 
@@ -301,6 +406,10 @@
       <button id="resetBtn" type="button">Reset Menu</button>
     </div>
 
+    <button id="shareCardBtn" class="util-btn" type="button" hidden disabled>
+      Save Share Card (PNG)
+    </button>
+
     <div class="audio-controls" role="group" aria-label="Audio Controls">
       <button id="muteBtn" type="button" aria-pressed="false">SFX On</button>
       <label class="volume-label" for="volumeSlider">
@@ -310,11 +419,62 @@
       </label>
     </div>
 
+    <div class="utility-row" role="group" aria-label="Venue, Ghost, and Saddle Calibration">
+      <select id="themeSelect" aria-label="Arena Venue Theme">
+        <option value="dusk">County Fair Dusk</option>
+        <option value="cyber">Cyber Rodeo Dome</option>
+        <option value="storm">Stormy Stadium</option>
+      </select>
+      <button id="ghostBtn" class="chip-btn" type="button" aria-pressed="true">Ghost: On</button>
+      <button id="recenterBtn" class="chip-btn" type="button">Recenter</button>
+    </div>
+
+    <details id="customBuilderPanel">
+      <summary>Custom Ride Builder</summary>
+      <div class="builder-body">
+        <label class="builder-row" for="customSpin">
+          <span>Spin</span>
+          <input id="customSpin" type="range" min="0.5" max="2.0" step="0.1" value="1.0">
+          <span id="customSpinVal" class="builder-val">1.0x</span>
+        </label>
+        <label class="builder-row" for="customBuck">
+          <span>Buck</span>
+          <input id="customBuck" type="range" min="0.5" max="2.0" step="0.1" value="1.0">
+          <span id="customBuckVal" class="builder-val">1.0x</span>
+        </label>
+        <label class="builder-row" for="customFreq">
+          <span>Attacks</span>
+          <input id="customFreq" type="range" min="0.4" max="2.0" step="0.2" value="1.0">
+          <span id="customFreqVal" class="builder-val">1.0x</span>
+        </label>
+        <label class="builder-row" for="customRamp">
+          <span>Ramp</span>
+          <select id="customRamp">
+            <option value="smooth">Smooth</option>
+            <option value="heavy">Heavy Galaxy-Style</option>
+            <option value="instant">Instant Arcade</option>
+          </select>
+        </label>
+        <label class="builder-row" for="customDuration">
+          <span>Duration</span>
+          <select id="customDuration">
+            <option value="0">Endless</option>
+            <option value="15">15s Sprint</option>
+            <option value="30">30s Pro Run</option>
+            <option value="45">45s Endurance</option>
+            <option value="60">60s Marathon</option>
+          </select>
+        </label>
+        <button id="copyPresetBtn" type="button">Copy Shareable Preset Link</button>
+      </div>
+    </details>
+
     <p class="controls-legend">
       <kbd>WASD</kbd>/<kbd>Arrows</kbd> Lean &bull;
-      <kbd>Space</kbd> Toggle Rope &bull;
-      <kbd>E</kbd> Raise/Swipe Hand &bull;
-      <kbd>R</kbd> Quick Retry
+      <kbd>Space</kbd> Rope &bull;
+      <kbd>E</kbd> Swipe &bull;
+      <kbd>C</kbd> Recenter &bull;
+      <kbd>R</kbd> Retry
     </p>
   </aside>
 

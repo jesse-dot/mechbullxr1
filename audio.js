@@ -677,6 +677,54 @@ export class SoundEngine {
     vocal.stop(now + 1.0);
   }
 
+  playSlipWarning() {
+    const ctx = this._ensureContext();
+    if (!ctx) return;
+    this.unlock();
+    const now = ctx.currentTime;
+    // Urgent low double warning rumble + pneumatic tension swell
+    this._playPunchyThump(now, 112, 42, 0.16, 0.32);
+    this._playPunchyThump(now + 0.16, 98, 36, 0.18, 0.34);
+    this._playFilteredNoise(this.brownNoiseBuffer, now, 0.42, 260, 140, 1.1, 0.22);
+  }
+
+  playClutchSave() {
+    const ctx = this._ensureContext();
+    if (!ctx) return;
+    this.unlock();
+    const now = ctx.currentTime;
+    // Crisp uplifting clutch recovery chord
+    [392.0, 493.88, 587.33, 783.99].forEach((freq, idx) => {
+      this._playMarimbaNote(freq, now + idx * 0.045, 0.3, 0.2);
+    });
+  }
+
+  playThunderSwell() {
+    const ctx = this._ensureContext();
+    if (!ctx || !this.brownNoiseBuffer) return;
+    const now = ctx.currentTime;
+    const dur = 1.9;
+    const src = ctx.createBufferSource();
+    src.buffer = this.brownNoiseBuffer;
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(190, now);
+    lp.frequency.exponentialRampToValueAtTime(68, now + dur);
+    lp.Q.value = 1.1;
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(0.24, now + 0.24);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    src.connect(lp);
+    lp.connect(env);
+    env.connect(this.busInput);
+    src.start(now);
+    src.stop(now + dur + 0.05);
+  }
+
   playButtonHover() {
     const ctx = this._ensureContext();
     if (!ctx) return;

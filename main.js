@@ -5,9 +5,11 @@ import { SoundEngine } from './audio.js';
 import { MechanicalBull } from './bull.js';
 import { TokenEventManager } from './events.js';
 import { GameManager } from './game.js';
+import { GhostRiderSystem } from './ghost.js';
 import { DiegeticHUD } from './hud3d.js';
+import { ArenaJumbotron } from './jumbotron.js';
 import { DiegeticMenu3D } from './menu3d.js';
-import { ProgressionManager } from './progression.js';
+import { ProgressionManager, encodePresetHash, parsePresetHash } from './progression.js';
 import { BullRider } from './rider.js';
 import { ComfortVignette } from './vignette.js';
 
@@ -63,7 +65,6 @@ function init() {
     0.05,
     80,
   );
-  // Desktop preview fallback camera at (0, 1.6, 2.8)
   camera.position.set(0, 1.6, 2.8);
   camera.lookAt(0, 1.45, -1.6);
   cameraRig.add(camera);
@@ -109,18 +110,37 @@ function init() {
   // 5. Game Systems Initialization
   const progression = new ProgressionManager();
   const audio = new SoundEngine();
-  const arena = new RodeoArena(scene);
+  const arena = new RodeoArena(scene, {
+    onThunder: () => audio.playThunderSwell(),
+  });
   const bull = new MechanicalBull();
   scene.add(bull.root);
 
+  const ghost = new GhostRiderSystem(bull.saddleAnchor);
+  const jumbotron = new ArenaJumbotron(scene, bull.saddleAnchor);
   const events = new TokenEventManager(scene);
   const hud = new DiegeticHUD(scene);
 
   let game = null;
+  let syncDesktopControls = () => {};
 
   const menu = new DiegeticMenu3D(scene, progression, {
     onSelectMode: (modeId) => game?.selectMode(modeId),
     onSelectSkin: (skinId) => game?.selectSkin(skinId),
+    onCycleTheme: () => {
+      game?.cycleTheme(1);
+      syncDesktopControls();
+    },
+    onToggleGhost: () => {
+      game?.toggleGhost();
+      syncDesktopControls();
+    },
+    onRecenterSaddle: () => game?.recenterSaddle(),
+    onSaveShareCard: () => game?.downloadLastShareCard(),
+    onCustomPresetChange: (preset) => {
+      game?.setCustomPreset(preset, { selectCustom: true, syncHash: true });
+      syncDesktopControls();
+    },
     onStart: () => game?.startRide(),
     onRetry: () => game?.startRide(),
     onToggleMute: () => {
@@ -140,6 +160,10 @@ function init() {
     onQuickRetry: () => {
       if (game) game.startRide();
     },
+    onRecenterSaddle: () => {
+      audio.playButtonClick();
+      hud.spawnPopup('SADDLE RECENTERED!', { color: '#4ade80' });
+    },
   });
 
   const dom = {
@@ -154,6 +178,20 @@ function init() {
     muteBtn: document.getElementById('muteBtn'),
     volumeSlider: document.getElementById('volumeSlider'),
     volumeValue: document.getElementById('volumeValue'),
+    themeSelect: document.getElementById('themeSelect'),
+    ghostBtn: document.getElementById('ghostBtn'),
+    recenterBtn: document.getElementById('recenterBtn'),
+    shareCardBtn: document.getElementById('shareCardBtn'),
+    customBuilderPanel: document.getElementById('customBuilderPanel'),
+    customSpin: document.getElementById('customSpin'),
+    customSpinVal: document.getElementById('customSpinVal'),
+    customBuck: document.getElementById('customBuck'),
+    customBuckVal: document.getElementById('customBuckVal'),
+    customFreq: document.getElementById('customFreq'),
+    customFreqVal: document.getElementById('customFreqVal'),
+    customRamp: document.getElementById('customRamp'),
+    customDuration: document.getElementById('customDuration'),
+    copyPresetBtn: document.getElementById('copyPresetBtn'),
   };
 
   game = new GameManager({
@@ -166,10 +204,46 @@ function init() {
     audio,
     progression,
     vignette,
+    ghost,
+    jumbotron,
     dom,
   });
 
-  // 6. Desktop HUD Controls & Canvas Mouse Raycasting for 3D Menu
+  // 6. Desktop HUD Controls Sync & Listeners
+  syncDesktopControls = () => {
+    if (dom.themeSelect) {
+      dom.themeSelect.value = progression.getSelectedThemeId();
+    }
+    if (dom.ghostBtn) {
+      const on = ghost.isEnabled();
+      dom.ghostBtn.textContent = on ? 'Ghost: On' : 'Ghost: Off';
+      dom.ghostBtn.setAttribute('aria-pressed', String(on));
+    }
+    const p = game.customPreset;
+    if (dom.customSpin) dom.customSpin.value = String(p.spin);
+    if (dom.customSpinVal) dom.customSpinVal.textContent = `${p.spin.toFixed(1)}x`;
+    if (dom.customBuck) dom.customBuck.value = String(p.buck);
+    if (dom.customBuckVal) dom.customBuckVal.textContent = `${p.buck.toFixed(1)}x`;
+    if (dom.customFreq) dom.customFreq.value = String(p.freq);
+    if (dom.customFreqVal) dom.customFreqVal.textContent = `${p.freq.toFixed(1)}x`;
+    if (dom.customRamp) dom.customRamp.value = p.ramp;
+    if (dom.customDuration) dom.customDuration.value = String(p.duration);
+  };
+
+  // Parse shared Custom Ride URL hash on load (e.g., #preset=spin=1.4&buck=1.2&freq=0.8&ramp=heavy)
+  function applyPresetFromHash() {
+    const parsed = parsePresetHash(window.location.hash);
+    if (!parsed) return;
+    game.setCustomPreset(parsed, { selectCustom: true, syncHash: false });
+    if (dom.customBuilderPanel) dom.customBuilderPanel.open = true;
+    hud.spawnPopup('CUSTOM PRESET LOADED!', { color: '#2dd4bf' });
+    syncDesktopControls();
+  }
+
+  applyPresetFromHash();
+  syncDesktopControls();
+  window.addEventListener('hashchange', applyPresetFromHash);
+
   audio.subscribe(({ muted, volume }) => {
     const pct = Math.round(volume * 100);
     if (dom.muteBtn) {
@@ -193,8 +267,73 @@ function init() {
 
   dom.volumeSlider?.addEventListener('input', (event) => {
     audio.unlock();
-    const val = Number(event.target.value) / 100;
-    audio.setVolume(val);
+    audio.setVolume(Number(event.target.value) / 100);
+  });
+
+  dom.themeSelect?.addEventListener('change', (event) => {
+    audio.unlock();
+    audio.playButtonClick();
+    game.selectTheme(event.target.value);
+  });
+
+  dom.ghostBtn?.addEventListener('click', () => {
+    audio.unlock();
+    audio.playButtonClick();
+    game.toggleGhost();
+    syncDesktopControls();
+  });
+
+  dom.recenterBtn?.addEventListener('click', () => {
+    audio.unlock();
+    game.recenterSaddle();
+  });
+
+  dom.shareCardBtn?.addEventListener('click', () => {
+    audio.unlock();
+    game.downloadLastShareCard();
+  });
+
+  // Custom Ride Builder desktop inputs
+  const handleCustomInput = () => {
+    audio.unlock();
+    game.setCustomPreset(
+      {
+        spin: Number(dom.customSpin?.value ?? 1),
+        buck: Number(dom.customBuck?.value ?? 1),
+        freq: Number(dom.customFreq?.value ?? 1),
+        ramp: dom.customRamp?.value ?? 'smooth',
+        duration: Number(dom.customDuration?.value ?? 0),
+      },
+      { selectCustom: true, syncHash: true },
+    );
+    syncDesktopControls();
+  };
+
+  dom.customSpin?.addEventListener('input', handleCustomInput);
+  dom.customBuck?.addEventListener('input', handleCustomInput);
+  dom.customFreq?.addEventListener('input', handleCustomInput);
+  dom.customRamp?.addEventListener('change', handleCustomInput);
+  dom.customDuration?.addEventListener('change', handleCustomInput);
+
+  dom.copyPresetBtn?.addEventListener('click', () => {
+    audio.unlock();
+    audio.playButtonClick();
+    const hash = encodePresetHash(game.customPreset);
+    try {
+      window.history.replaceState(null, '', hash);
+    } catch {
+      // Ignore sandboxed history errors.
+    }
+    const shareUrl = `${window.location.origin}${window.location.pathname}${hash}`;
+    navigator.clipboard?.writeText?.(shareUrl).catch(() => {});
+    if (dom.copyPresetBtn) {
+      const prev = dom.copyPresetBtn.textContent;
+      dom.copyPresetBtn.textContent = 'Preset Link Copied!';
+      window.setTimeout(() => {
+        if (dom.copyPresetBtn) dom.copyPresetBtn.textContent = prev;
+      }, 1500);
+    }
+    hud.spawnPopup('PRESET LINK READY!', { color: '#2dd4bf' });
   });
 
   dom.startBtn?.addEventListener('click', () => {
@@ -247,7 +386,6 @@ function init() {
     });
   });
 
-  // Hide desktop HUD overlay cleanly while inside VR headset
   renderer.xr.addEventListener('sessionstart', () => {
     audio.unlock();
     if (dom.hudOverlay) dom.hudOverlay.hidden = true;
@@ -276,7 +414,6 @@ function init() {
     const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
     lastTime = now;
 
-    // Show laser rays in VR only when pointing at the 3D menu
     const showLasers = renderer.xr.isPresenting && menu.root.visible;
     let hoveredAny = false;
     controllers.forEach((ctrl, idx) => {
@@ -291,10 +428,10 @@ function init() {
     });
 
     game.update(dt);
+    jumbotron.render(renderer, now / 1000);
     renderer.render(scene, camera);
   });
 
-  // Expose debug handle for automated verification
   window.__mechBullGame = game;
 }
 

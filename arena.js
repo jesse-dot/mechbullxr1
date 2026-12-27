@@ -1,17 +1,45 @@
 import * as THREE from 'three';
 
 const ROUND_MOODS = [
-  { key: 0xffd194, accent: 0xff7b29, fog: 0x16111e }, // Round 1: Warm Classic Rodeo
-  { key: 0xff9e64, accent: 0xef4444, fog: 0x1d101c }, // Round 2: Electric Sunset
-  { key: 0x38bdf8, accent: 0xa855f7, fog: 0x0d1526 }, // Round 3: Neon Cyber Night
-  { key: 0xf43f5e, accent: 0xfacc15, fog: 0x220c18 }, // Round 4+: Championship Inferno
+  { key: 0xffd194, accent: 0xff7b29, fog: 0x1e131c }, // Round 1
+  { key: 0xff9e64, accent: 0xef4444, fog: 0x22111c }, // Round 2
+  { key: 0x38bdf8, accent: 0xa855f7, fog: 0x0d1526 }, // Round 3
+  { key: 0xf43f5e, accent: 0xfacc15, fog: 0x220c18 }, // Round 4+
 ];
 
 const FEVER_MOOD = { key: 0xffd700, accent: 0xfff099, fog: 0x241908 };
 
+const THEME_CONFIGS = {
+  dusk: {
+    skyTop: 0x28163a,
+    skyHorizon: 0xd96b38,
+    fogColor: 0x2a1820,
+    fogDensity: 0.032,
+    keyTint: 0xffc88a,
+    accentTint: 0xff7b29,
+  },
+  cyber: {
+    skyTop: 0x070a24,
+    skyHorizon: 0x2b1055,
+    fogColor: 0x0b0d24,
+    fogDensity: 0.026,
+    keyTint: 0x00f5ff,
+    accentTint: 0xff2bd6,
+  },
+  storm: {
+    skyTop: 0x101827,
+    skyHorizon: 0x334155,
+    fogColor: 0x162030,
+    fogDensity: 0.038,
+    keyTint: 0x93c5fd,
+    accentTint: 0x60a5fa,
+  },
+};
+
 export class RodeoArena {
-  constructor(scene) {
+  constructor(scene, { onThunder = null } = {}) {
     this.scene = scene;
+    this.onThunder = onThunder;
     this.root = new THREE.Group();
     this.root.name = 'RodeoArena';
     scene.add(this.root);
@@ -20,6 +48,7 @@ export class RodeoArena {
     this.crowdExcitement = 0;
     this.currentRound = 1;
     this.feverActive = false;
+    this.themeId = 'dusk';
 
     this.stadiumLights = [];
     this.lightFixtureMats = [];
@@ -28,16 +57,62 @@ export class RodeoArena {
     this.dustPuffs = [];
     this.shockwaveRings = [];
 
+    // Storm weather state
+    this.lightningTimer = 4.5;
+    this.lightningFlash = 0;
+
+    this._buildSkyDome();
     this._buildFloorAndMat();
+    this._buildMatRippleOverlay();
     this._buildFenceAndChute();
+    this._buildThemeProps();
     this._buildStadiumRigAndLights();
     this._buildCrowdRing();
     this._initConfettiPool();
     this._initDustPool();
+
+    this.setTheme('dusk');
+  }
+
+  _buildSkyDome() {
+    this.skyUniforms = {
+      uTopColor: { value: new THREE.Color(THEME_CONFIGS.dusk.skyTop) },
+      uHorizonColor: { value: new THREE.Color(THEME_CONFIGS.dusk.skyHorizon) },
+      uFlash: { value: 0.0 },
+    };
+
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: this.skyUniforms,
+      vertexShader: /* glsl */ `
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uTopColor;
+        uniform vec3 uHorizonColor;
+        uniform float uFlash;
+        varying vec3 vWorldPos;
+        void main() {
+          float h = clamp(normalize(vWorldPos).y, 0.0, 1.0);
+          vec3 col = mix(uHorizonColor, uTopColor, pow(h, 0.65));
+          col += vec3(0.68, 0.8, 1.0) * uFlash * 0.55;
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(38, 24, 16), skyMat);
+    dome.name = 'ArenaSkyDome';
+    this.root.add(dome);
   }
 
   _buildFloorAndMat() {
-    // Outer arena dirt floor
     const dirtGeo = new THREE.CircleGeometry(22, 48);
     const dirtMat = new THREE.MeshStandardMaterial({
       color: 0x3b2c20,
@@ -50,7 +125,6 @@ export class RodeoArena {
     dirtFloor.receiveShadow = true;
     this.root.add(dirtFloor);
 
-    // Inflatable red arena mat (cushioned base + puffed outer bumper ring)
     const matRed = new THREE.MeshStandardMaterial({
       color: 0xc81e2b,
       roughness: 0.55,
@@ -79,7 +153,6 @@ export class RodeoArena {
     bumperTorus.receiveShadow = true;
     this.root.add(bumperTorus);
 
-    // Radial stitched cushion ribs across the inflatable mat
     for (let i = 0; i < 12; i += 1) {
       const angle = (i / 12) * Math.PI * 2;
       const rib = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, 3.1), matStripe);
@@ -88,7 +161,6 @@ export class RodeoArena {
       this.root.add(rib);
     }
 
-    // Center pit ring around the mechanical bull pedestal
     const pitRing = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.25, 0.26, 28), matCenter);
     pitRing.position.y = 0.07;
     pitRing.receiveShadow = true;
@@ -106,6 +178,50 @@ export class RodeoArena {
     yellowSafetyRing.rotation.x = Math.PI / 2;
     yellowSafetyRing.position.y = 0.21;
     this.root.add(yellowSafetyRing);
+  }
+
+  // Animated concentric ripple shader overlaid cleanly across the red inflatable mat
+  _buildMatRippleOverlay() {
+    this.rippleUniforms = {
+      uProgress: { value: 1.0 },
+      uStrength: { value: 0.0 },
+      uColor: { value: new THREE.Color(0xffe082) },
+    };
+
+    const rippleMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: this.rippleUniforms,
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uProgress;
+        uniform float uStrength;
+        uniform vec3 uColor;
+        varying vec2 vUv;
+        void main() {
+          if (uStrength <= 0.01) discard;
+          float r = length((vUv - 0.5) * 2.0);
+          if (r > 1.0 || r < 0.22) discard;
+          float wavePos = mix(0.24, 0.98, uProgress);
+          float ring1 = exp(-pow((r - wavePos) * 18.0, 2.0));
+          float ring2 = exp(-pow((r - (wavePos - 0.14)) * 22.0, 2.0)) * 0.55;
+          float alpha = (ring1 + ring2) * (1.0 - uProgress) * uStrength * 0.85;
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `,
+    });
+
+    this.matRippleMesh = new THREE.Mesh(new THREE.CircleGeometry(4.15, 40), rippleMat);
+    this.matRippleMesh.rotation.x = -Math.PI / 2;
+    this.matRippleMesh.position.y = 0.235;
+    this.matRippleMesh.visible = false;
+    this.root.add(this.matRippleMesh);
   }
 
   _buildFenceAndChute() {
@@ -140,7 +256,6 @@ export class RodeoArena {
       post.castShadow = true;
       this.root.add(post);
 
-      // Connect two wooden rails between posts
       const x1 = Math.sin(a1) * fenceRadius;
       const z1 = Math.cos(a1) * fenceRadius;
       const mx = (x0 + x1) * 0.5;
@@ -156,7 +271,7 @@ export class RodeoArena {
       }
     }
 
-    // Wooden Bucking Chute Gate structure framing the left arena flank
+    // Wooden Bucking Chute Gate
     const chuteGroup = new THREE.Group();
     chuteGroup.position.set(-5.35, 0, -1.6);
     chuteGroup.rotation.y = Math.PI * 0.42;
@@ -171,7 +286,6 @@ export class RodeoArena {
     topBeam.position.set(0, 2.72, 0);
     chuteGroup.add(topBeam);
 
-    // Steel rodeo chute bars
     for (let b = 0; b < 4; b += 1) {
       const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 1.9, 8), steelMat);
       bar.rotation.z = Math.PI / 2;
@@ -179,7 +293,6 @@ export class RodeoArena {
       chuteGroup.add(bar);
     }
 
-    // Chute overhead placard
     const signCanvas = document.createElement('canvas');
     signCanvas.width = 512;
     signCanvas.height = 128;
@@ -207,6 +320,106 @@ export class RodeoArena {
     this.root.add(chuteGroup);
   }
 
+  _buildThemeProps() {
+    // 1. County Fair Dusk: Warm overhead festoon string lights draped around fence ring
+    this.duskGroup = new THREE.Group();
+    const bulbGeo = new THREE.SphereGeometry(0.075, 8, 6);
+    const bulbColors = [0xffdf8e, 0xffb347, 0xfff3c4];
+    const bulbMats = bulbColors.map(
+      (c) => new THREE.MeshBasicMaterial({ color: c }),
+    );
+    const bulbCount = 36;
+    for (let i = 0; i < bulbCount; i += 1) {
+      const a = (i / bulbCount) * Math.PI * 2;
+      const sag = Math.abs(Math.sin(i * 0.65)) * 0.35;
+      const bulb = new THREE.Mesh(bulbGeo, bulbMats[i % bulbMats.length]);
+      bulb.position.set(Math.sin(a) * 6.3, 4.95 - sag, Math.cos(a) * 6.3);
+      this.duskGroup.add(bulb);
+    }
+    this.root.add(this.duskGroup);
+
+    // 2. Cyber Rodeo Dome: Neon magenta/cyan fence trims + pulsing neon floor grid
+    this.cyberGroup = new THREE.Group();
+    const cyanRail = new THREE.Mesh(
+      new THREE.TorusGeometry(5.65, 0.04, 8, 48),
+      new THREE.MeshBasicMaterial({ color: 0x00f5ff }),
+    );
+    cyanRail.rotation.x = Math.PI / 2;
+    cyanRail.position.y = 1.24;
+    this.cyberGroup.add(cyanRail);
+
+    const magentaRail = new THREE.Mesh(
+      new THREE.TorusGeometry(5.65, 0.035, 8, 48),
+      new THREE.MeshBasicMaterial({ color: 0xff2bd6 }),
+    );
+    magentaRail.rotation.x = Math.PI / 2;
+    magentaRail.position.y = 0.25;
+    this.cyberGroup.add(magentaRail);
+
+    this.cyberGridUniforms = { uTime: { value: 0 } };
+    const cyberGridMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: this.cyberGridUniforms,
+      vertexShader: /* glsl */ `
+        varying vec3 vPos;
+        void main() {
+          vPos = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        varying vec3 vPos;
+        void main() {
+          float r = length(vPos.xy);
+          if (r < 4.5 || r > 18.0) discard;
+          vec2 grid = abs(fract(vPos.xy * 0.85 - 0.5) - 0.5) / 0.045;
+          float line = 1.0 - min(min(grid.x, grid.y), 1.0);
+          float pulse = 0.55 + 0.45 * sin(r * 0.9 - uTime * 3.0);
+          vec3 col = mix(vec3(0.0, 0.95, 1.0), vec3(1.0, 0.16, 0.84), 0.5 + 0.5 * sin(uTime * 0.7 + r * 0.2));
+          float fade = smoothstep(18.0, 10.0, r);
+          gl_FragColor = vec4(col, line * pulse * fade * 0.48);
+        }
+      `,
+    });
+    const cyberGrid = new THREE.Mesh(new THREE.PlaneGeometry(36, 36), cyberGridMat);
+    cyberGrid.rotation.x = -Math.PI / 2;
+    cyberGrid.position.y = 0.02;
+    this.cyberGroup.add(cyberGrid);
+    this.cyberGroup.visible = false;
+    this.root.add(this.cyberGroup);
+
+    // 3. Stormy Stadium: Lightweight falling raindrop LineSegments (~220 streaks)
+    this.stormGroup = new THREE.Group();
+    const dropCount = 220;
+    const positions = new Float32Array(dropCount * 6);
+    this.rainSpeeds = new Float32Array(dropCount);
+    for (let i = 0; i < dropCount; i += 1) {
+      const rx = (Math.random() - 0.5) * 18;
+      const ry = Math.random() * 10 + 0.5;
+      const rz = (Math.random() - 0.5) * 18;
+      positions[i * 6] = rx;
+      positions[i * 6 + 1] = ry;
+      positions[i * 6 + 2] = rz;
+      positions[i * 6 + 3] = rx - 0.06;
+      positions[i * 6 + 4] = ry - 0.42;
+      positions[i * 6 + 5] = rz;
+      this.rainSpeeds[i] = 8.5 + Math.random() * 4.5;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const rainMat = new THREE.LineBasicMaterial({
+      color: 0xbae6fd,
+      transparent: true,
+      opacity: 0.42,
+    });
+    this.rainLines = new THREE.LineSegments(rainGeo, rainMat);
+    this.stormGroup.add(this.rainLines);
+    this.stormGroup.visible = false;
+    this.root.add(this.stormGroup);
+  }
+
   _buildStadiumRigAndLights() {
     const trussMat = new THREE.MeshStandardMaterial({
       color: 0x1e293b,
@@ -214,13 +427,11 @@ export class RodeoArena {
       metalness: 0.8,
     });
 
-    // Overhead circular truss ring
     const truss = new THREE.Mesh(new THREE.TorusGeometry(6.8, 0.16, 8, 32), trussMat);
     truss.rotation.x = Math.PI / 2;
     truss.position.y = 7.4;
     this.root.add(truss);
 
-    // 4 Support stadium towers outside the bleachers
     const towerAngles = [Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75];
     for (const angle of towerAngles) {
       const tx = Math.sin(angle) * 7.2;
@@ -230,7 +441,6 @@ export class RodeoArena {
       this.root.add(tower);
     }
 
-    // 4 Dynamic overhead stadium lights with glowing lamp housings
     const lightPositions = [
       [-4.6, 7.1, -4.6],
       [4.6, 7.1, -4.6],
@@ -276,7 +486,6 @@ export class RodeoArena {
       metalness: 0.2,
     });
 
-    // 3 tiered circular bleacher steps
     for (let tier = 0; tier < 3; tier += 1) {
       const innerR = 6.9 + tier * 1.15;
       const outerR = innerR + 1.05;
@@ -297,7 +506,6 @@ export class RodeoArena {
       this.root.add(bench);
     }
 
-    // Low-poly spectators sitting around the arena
     const shirtPalette = [
       0xe11d48, 0x2563eb, 0x16a34a, 0xd97706, 0x9333ea, 0x0891b2, 0xf97316, 0xec4899,
     ];
@@ -323,7 +531,6 @@ export class RodeoArena {
 
       for (let i = 0; i < count; i += 1) {
         const angle = (i / count) * Math.PI * 2 + tier * 0.18;
-        // Leave a narrow gap directly behind the scoreboard at -Z so it reads cleanly
         if (Math.abs(Math.sin(angle)) < 0.22 && Math.cos(angle) < -0.8) continue;
 
         const person = new THREE.Group();
@@ -421,6 +628,25 @@ export class RodeoArena {
     }
   }
 
+  setTheme(themeId) {
+    const id = THEME_CONFIGS[themeId] ? themeId : 'dusk';
+    this.themeId = id;
+    const cfg = THEME_CONFIGS[id];
+
+    this.duskGroup.visible = id === 'dusk';
+    this.cyberGroup.visible = id === 'cyber';
+    this.stormGroup.visible = id === 'storm';
+
+    this.skyUniforms.uTopColor.value.setHex(cfg.skyTop);
+    this.skyUniforms.uHorizonColor.value.setHex(cfg.skyHorizon);
+    this.skyUniforms.uFlash.value = 0;
+
+    if (this.scene.fog) {
+      this.scene.fog.color.setHex(cfg.fogColor);
+      this.scene.fog.density = cfg.fogDensity;
+    }
+  }
+
   setRoundMood(round, feverActive = false) {
     this.currentRound = Math.max(1, round);
     this.feverActive = Boolean(feverActive);
@@ -428,6 +654,13 @@ export class RodeoArena {
 
   exciteCrowd(amount = 0.85) {
     this.crowdExcitement = Math.min(1.5, Math.max(this.crowdExcitement, amount));
+  }
+
+  triggerMatRipple(strength = 0.75, colorHex = 0xffe082) {
+    this.rippleUniforms.uProgress.value = 0.0;
+    this.rippleUniforms.uStrength.value = Math.min(1.2, strength);
+    this.rippleUniforms.uColor.value.setHex(colorHex);
+    this.matRippleMesh.visible = true;
   }
 
   triggerConfettiBurst(origin = new THREE.Vector3(0, 4.6, 0), count = 90) {
@@ -467,10 +700,15 @@ export class RodeoArena {
         const r = 0.45 + Math.random() * 0.45;
         puff.mesh.position.set(origin.x + Math.cos(a) * r, origin.y, origin.z + Math.sin(a) * r);
         puff.mesh.scale.setScalar(0.6 + Math.random() * 0.4);
-        puff.vel.set(Math.cos(a) * (1.2 + Math.random()), 0.55 + Math.random() * 0.6, Math.sin(a) * (1.2 + Math.random()));
+        puff.vel.set(
+          Math.cos(a) * (1.2 + Math.random()),
+          0.55 + Math.random() * 0.6,
+          Math.sin(a) * (1.2 + Math.random()),
+        );
         spawned += 1;
       }
     }
+    this.triggerMatRipple(0.7, 0xffd194);
   }
 
   triggerShockwave(origin = new THREE.Vector3(0, 0.28, 0)) {
@@ -488,27 +726,74 @@ export class RodeoArena {
     this.root.add(ring);
     this.shockwaveRings.push({ mesh: ring, life: 0.85, maxLife: 0.85 });
     this.triggerDustPuff(origin, 16);
+    this.triggerMatRipple(1.15, 0xff4d4d);
   }
 
   update(dt) {
     const safeDt = Math.min(dt, 0.05);
     this.time += safeDt;
 
-    // 1. Update dynamic arena lighting mood
-    const targetMood = this.feverActive
-      ? FEVER_MOOD
-      : ROUND_MOODS[Math.min(this.currentRound - 1, ROUND_MOODS.length - 1)];
+    // 1. Update mat ripple shader
+    if (this.matRippleMesh.visible) {
+      this.rippleUniforms.uProgress.value += safeDt * 1.45;
+      if (this.rippleUniforms.uProgress.value >= 1.0) {
+        this.rippleUniforms.uStrength.value = 0;
+        this.matRippleMesh.visible = false;
+      }
+    }
 
-    const keyColor = new THREE.Color(targetMood.key);
-    const accentColor = new THREE.Color(targetMood.accent);
+    // 2. Theme-specific weather & ambient updates
+    if (this.themeId === 'cyber') {
+      this.cyberGridUniforms.uTime.value = this.time;
+    } else if (this.themeId === 'storm') {
+      const attr = this.rainLines.geometry.attributes.position;
+      const arr = attr.array;
+      for (let i = 0; i < this.rainSpeeds.length; i += 1) {
+        const drop = this.rainSpeeds[i] * safeDt;
+        const idx = i * 6;
+        arr[idx + 1] -= drop;
+        arr[idx + 4] -= drop;
+        if (arr[idx + 1] < 0.2) {
+          const resetY = 9.5 + Math.random() * 2.5;
+          arr[idx + 1] = resetY;
+          arr[idx + 4] = resetY - 0.42;
+        }
+      }
+      attr.needsUpdate = true;
+
+      // Subtle distant lightning flash + thunder swell
+      this.lightningTimer -= safeDt;
+      if (this.lightningTimer <= 0) {
+        this.lightningFlash = 1.0;
+        this.lightningTimer = 7.5 + Math.random() * 8.5;
+        this.onThunder?.();
+      }
+      if (this.lightningFlash > 0) {
+        this.lightningFlash = Math.max(0, this.lightningFlash - safeDt * 3.8);
+      }
+      this.skyUniforms.uFlash.value = this.lightningFlash;
+    }
+
+    // 3. Dynamic arena lighting mood blended with venue theme
+    const themeCfg = THEME_CONFIGS[this.themeId] ?? THEME_CONFIGS.dusk;
+    const roundMood = ROUND_MOODS[Math.min(this.currentRound - 1, ROUND_MOODS.length - 1)];
+
+    const keyColor = this.feverActive
+      ? new THREE.Color(FEVER_MOOD.key)
+      : new THREE.Color(roundMood.key).lerp(new THREE.Color(themeCfg.keyTint), 0.55);
+    const accentColor = this.feverActive
+      ? new THREE.Color(FEVER_MOOD.accent)
+      : new THREE.Color(roundMood.accent).lerp(new THREE.Color(themeCfg.accentTint), 0.55);
+
     const feverPulse = this.feverActive ? 1.0 + 0.35 * Math.sin(this.time * 12) : 1.0;
+    const lightningBoost = this.themeId === 'storm' ? this.lightningFlash * 28 : 0;
 
     this.stadiumLights.forEach((light, idx) => {
       const target = idx % 2 === 0 ? keyColor : accentColor;
       light.color.lerp(target, Math.min(1, safeDt * 4));
       light.intensity = THREE.MathUtils.lerp(
         light.intensity,
-        (this.feverActive ? 38 : 24) * feverPulse,
+        (this.feverActive ? 38 : 24) * feverPulse + lightningBoost,
         Math.min(1, safeDt * 6),
       );
       this.lightFixtureMats[idx].emissive.copy(light.color);
@@ -516,10 +801,13 @@ export class RodeoArena {
     });
 
     if (this.scene.fog) {
-      this.scene.fog.color.lerp(new THREE.Color(targetMood.fog), Math.min(1, safeDt * 2.5));
+      const fogTarget = this.feverActive
+        ? new THREE.Color(FEVER_MOOD.fog)
+        : new THREE.Color(themeCfg.fogColor);
+      this.scene.fog.color.lerp(fogTarget, Math.min(1, safeDt * 2.5));
     }
 
-    // 2. Animate crowd bobbing to arena beat (~124 BPM) + excitement jumps/waves
+    // 4. Animate crowd bobbing & excitement
     this.crowdExcitement = Math.max(
       this.feverActive ? 1.1 : 0,
       this.crowdExcitement - safeDt * 0.55,
@@ -538,7 +826,7 @@ export class RodeoArena {
       member.rightArm.rotation.z = waveAngle;
     }
 
-    // 3. Confetti physics
+    // 5. Confetti physics
     for (const p of this.confettiParticles) {
       if (p.life <= 0) continue;
       p.life -= safeDt;
@@ -559,7 +847,7 @@ export class RodeoArena {
       }
     }
 
-    // 4. Dust puffs
+    // 6. Dust puffs
     for (const puff of this.dustPuffs) {
       if (puff.life <= 0) continue;
       puff.life -= safeDt;
@@ -574,7 +862,7 @@ export class RodeoArena {
       puff.mesh.material.opacity = ratio * 0.48;
     }
 
-    // 5. Ejection shockwave rings
+    // 7. Ejection shockwave rings
     for (let i = this.shockwaveRings.length - 1; i >= 0; i -= 1) {
       const entry = this.shockwaveRings[i];
       entry.life -= safeDt;
