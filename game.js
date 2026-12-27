@@ -243,7 +243,8 @@ export class GameManager {
 
   _handleTokenCollected(tokenEvent) {
     this.tokensCollected += 1;
-    this.audio.playTokenChime(tokenEvent.type);
+    const comboStep = this.tokensCollected - 1 + Math.floor(this.comboStreak / 4);
+    this.audio.playTokenChime(tokenEvent.type, comboStep);
     this.rider.triggerHaptics(0.7, 70, -1);
     this.arena.exciteCrowd(0.95);
     this.hud.spawnPopup(tokenEvent.def.popupText, {

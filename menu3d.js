@@ -141,9 +141,9 @@ export class DiegeticMenu3D {
       id: 'primary_action',
       label: 'START RIDE',
       sub: 'Pull Trigger or Press Space',
-      width: 1.24,
+      width: 1.28,
       height: 0.27,
-      x: 0,
+      x: -0.32,
       y: -0.57,
       accent: '#22c55e',
       onClick: () => {
@@ -152,6 +152,22 @@ export class DiegeticMenu3D {
         } else {
           this.callbacks.onStart?.();
         }
+      },
+    });
+
+    // VR Audio Mute Toggle Button
+    this.audioMuted = false;
+    this.muteButton = this._createButton({
+      id: 'audio_mute',
+      label: 'AUDIO: ON',
+      sub: 'Tap to Mute',
+      width: 0.56,
+      height: 0.27,
+      x: 0.67,
+      y: -0.57,
+      accent: '#38bdf8',
+      onClick: () => {
+        this.callbacks.onToggleMute?.();
       },
     });
   }
@@ -344,6 +360,11 @@ export class DiegeticMenu3D {
     this.refresh();
   }
 
+  setAudioMuted(muted) {
+    this.audioMuted = Boolean(muted);
+    this.refresh();
+  }
+
   refresh() {
     this._drawHeader();
 
@@ -366,6 +387,13 @@ export class DiegeticMenu3D {
     this.primaryButton.sub =
       this.state === 'RESULTS' ? 'Jump Back in the Saddle' : 'Climb Aboard (3s Countdown)';
     this.primaryButton.accent = this.state === 'RESULTS' ? '#f97316' : '#22c55e';
+
+    if (this.muteButton) {
+      this.muteButton.label = this.audioMuted ? 'AUDIO: OFF' : 'AUDIO: ON';
+      this.muteButton.sub = this.audioMuted ? 'Tap to Unmute' : 'Tap to Mute';
+      this.muteButton.accent = this.audioMuted ? '#ef4444' : '#38bdf8';
+      this.muteButton.active = false;
+    }
 
     for (const btn of this.buttons) {
       if (btn.modeKey) {

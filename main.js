@@ -123,6 +123,11 @@ function init() {
     onSelectSkin: (skinId) => game?.selectSkin(skinId),
     onStart: () => game?.startRide(),
     onRetry: () => game?.startRide(),
+    onToggleMute: () => {
+      audio.unlock();
+      const nowMuted = audio.toggleMuted();
+      if (!nowMuted) audio.playButtonClick();
+    },
     onHover: () => audio.playButtonHover(),
     onClickSound: () => audio.playButtonClick(),
   });
@@ -146,6 +151,9 @@ function init() {
     score: document.getElementById('score'),
     startBtn: document.getElementById('startBtn'),
     resetBtn: document.getElementById('resetBtn'),
+    muteBtn: document.getElementById('muteBtn'),
+    volumeSlider: document.getElementById('volumeSlider'),
+    volumeValue: document.getElementById('volumeValue'),
   };
 
   game = new GameManager({
@@ -162,6 +170,33 @@ function init() {
   });
 
   // 6. Desktop HUD Controls & Canvas Mouse Raycasting for 3D Menu
+  audio.subscribe(({ muted, volume }) => {
+    const pct = Math.round(volume * 100);
+    if (dom.muteBtn) {
+      dom.muteBtn.textContent = muted ? 'Muted' : 'SFX On';
+      dom.muteBtn.setAttribute('aria-pressed', String(muted));
+    }
+    if (dom.volumeSlider && Number(dom.volumeSlider.value) !== pct) {
+      dom.volumeSlider.value = String(pct);
+    }
+    if (dom.volumeValue) {
+      dom.volumeValue.textContent = muted ? '0%' : `${pct}%`;
+    }
+    menu.setAudioMuted(muted);
+  });
+
+  dom.muteBtn?.addEventListener('click', () => {
+    audio.unlock();
+    const nowMuted = audio.toggleMuted();
+    if (!nowMuted) audio.playButtonClick();
+  });
+
+  dom.volumeSlider?.addEventListener('input', (event) => {
+    audio.unlock();
+    const val = Number(event.target.value) / 100;
+    audio.setVolume(val);
+  });
+
   dom.startBtn?.addEventListener('click', () => {
     audio.unlock();
     audio.playButtonClick();

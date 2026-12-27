@@ -175,6 +175,65 @@
       color: var(--text-primary);
     }
 
+    .audio-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
+      padding: 7px 10px;
+      border-radius: 9px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+    }
+
+    #muteBtn {
+      appearance: none;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      border-radius: 7px;
+      background: rgba(30, 41, 59, 0.92);
+      color: var(--text-primary);
+      padding: 5px 9px;
+      font-size: 0.75rem;
+      font-weight: 800;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    #muteBtn[aria-pressed="true"] {
+      border-color: rgba(239, 68, 68, 0.65);
+      background: rgba(127, 29, 29, 0.65);
+      color: #fecaca;
+    }
+
+    .volume-label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex: 1;
+      font-size: 0.7rem;
+      font-weight: 700;
+      color: var(--text-muted);
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    #volumeSlider {
+      flex: 1;
+      min-width: 72px;
+      accent-color: var(--accent-gold);
+      cursor: pointer;
+    }
+
+    #volumeValue {
+      min-width: 32px;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-primary);
+      font-weight: 800;
+    }
+
     .controls-legend {
       margin: 0;
       font-size: 0.74rem;
@@ -240,6 +299,15 @@
     <div class="hud-actions">
       <button id="startBtn" type="button">Start Ride</button>
       <button id="resetBtn" type="button">Reset Menu</button>
+    </div>
+
+    <div class="audio-controls" role="group" aria-label="Audio Controls">
+      <button id="muteBtn" type="button" aria-pressed="false">SFX On</button>
+      <label class="volume-label" for="volumeSlider">
+        <span>Vol</span>
+        <input id="volumeSlider" type="range" min="0" max="100" step="1" value="35">
+        <span id="volumeValue">35%</span>
+      </label>
     </div>
 
     <p class="controls-legend">
