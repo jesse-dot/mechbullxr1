@@ -1,0 +1,619 @@
+import * as THREE from 'three';
+import { BULL_SKINS, MODES, createSeededRng, getDailyDateString } from './progression.js';
+
+const EYE_IDLE_COLOR = new THREE.Color(0x38ff8c);
+const EYE_ATTACK_COLORS = {
+  whip: new THREE.Color(0xffaa00),
+  piston: new THREE.Color(0xff1e2d),
+  corkscrew: new THREE.Color(0xff00dd),
+};
+
+export const ATTACK_LABELS = {
+  whip: 'THE WHIP!',
+  piston: 'THE PISTON!',
+  corkscrew: 'THE CORKSCREW!',
+};
+
+export class MechanicalBull {
+  constructor() {
+    this.root = new THREE.Group();
+    this.root.name = 'MechanicalBullRoot';
+
+    // Articulation hierarchy: base -> yawPivot -> pitchRollPivot -> bodyGroup
+    this.yawPivot = new THREE.Group();
+    this.yawPivot.position.set(0, 0.92, 0);
+    this.root.add(this.yawPivot);
+
+    this.motionPivot = new THREE.Group();
+    this.yawPivot.add(this.motionPivot);
+
+    this.bodyGroup = new THREE.Group();
+    this.motionPivot.add(this.bodyGroup);
+
+    // Key gameplay anchors
+    this.saddleAnchor = new THREE.Object3D();
+    this.saddleAnchor.name = 'saddleAnchor';
+    this.saddleAnchor.position.set(0, 0.44, 0.06);
+    this.bodyGroup.add(this.saddleAnchor);
+
+    this.ropePoint = new THREE.Object3D();
+    this.ropePoint.name = 'ropePoint';
+    this.ropePoint.position.set(0, 0.46, -0.34);
+    this.bodyGroup.add(this.ropePoint);
+
+    this.materials = {};
+    this._buildPedestal();
+    this._buildBullMesh();
+
+    // Simulation state
+    this.modeId = 'pro';
+    this.modeConfig = MODES.pro;
+    this.rng = Math.random;
+    this.rideTime = 0;
+    this.idleTime = 0;
+    this.intensity = 0.25;
+
+    this.yaw = 0;
+    this.pitch = 0;
+    this.roll = 0;
+    this.yawVelocity = 0;
+    this.pitchVelocity = 0;
+    this.rollVelocity = 0;
+    this.verticalOffset = 0;
+
+    this.spinDir = 1;
+    this.phaseOffset = 0;
+    this.nextAttackTimer = 5.0;
+    this.activeAttack = null;
+    this.attackPhase = 'idle';
+    this.attackTimer = 0;
+    this.pistonKickCount = 0;
+    this.lastPeriodicKickTime = 0;
+
+    this.applySkin('classic');
+  }
+
+  _buildPedestal() {
+    const steelMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.4,
+      metalness: 0.75,
+    });
+    const rubberMat = new THREE.MeshStandardMaterial({
+      color: 0x18181b,
+      roughness: 0.88,
+      metalness: 0.1,
+    });
+
+    const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.78, 0.14, 24), steelMat);
+    plate.position.y = 0.07;
+    plate.receiveShadow = true;
+    this.root.add(plate);
+
+    // Hydraulic bellows stack
+    for (let i = 0; i < 4; i += 1) {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(0.28 - i * 0.02, 0.06, 10, 20),
+        rubberMat,
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 0.22 + i * 0.14;
+      this.root.add(ring);
+    }
+
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 0.72, 16), steelMat);
+    shaft.position.y = 0.5;
+    shaft.castShadow = true;
+    this.root.add(shaft);
+  }
+
+  _buildBullMesh() {
+    this.materials.body = new THREE.MeshStandardMaterial({
+      color: 0x6b3a1e,
+      roughness: 0.72,
+      metalness: 0.12,
+    });
+    this.materials.accent = new THREE.MeshStandardMaterial({
+      color: 0xc98b44,
+      roughness: 0.35,
+      metalness: 0.65,
+    });
+    this.materials.saddle = new THREE.MeshStandardMaterial({
+      color: 0x3a1c0d,
+      roughness: 0.82,
+      metalness: 0.08,
+    });
+    this.materials.horn = new THREE.MeshStandardMaterial({
+      color: 0xe8dcc4,
+      roughness: 0.32,
+      metalness: 0.15,
+    });
+    this.materials.eye = new THREE.MeshStandardMaterial({
+      color: EYE_IDLE_COLOR.clone(),
+      emissive: EYE_IDLE_COLOR.clone(),
+      emissiveIntensity: 2.2,
+      roughness: 0.15,
+      metalness: 0.2,
+    });
+    this.materials.rope = new THREE.MeshStandardMaterial({
+      color: 0xe7c68b,
+      roughness: 0.9,
+      metalness: 0.02,
+      emissive: 0x221605,
+      emissiveIntensity: 0.2,
+    });
+
+    // Main barrel torso (oriented along -Z forward)
+    const torso = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.36, 0.92, 10, 18),
+      this.materials.body,
+    );
+    torso.rotation.x = Math.PI / 2;
+    torso.position.set(0, 0.12, 0.04);
+    torso.castShadow = true;
+    torso.receiveShadow = true;
+    this.bodyGroup.add(torso);
+
+    // Muscular front shoulder hump
+    const shoulders = new THREE.Mesh(
+      new THREE.SphereGeometry(0.41, 18, 14),
+      this.materials.body,
+    );
+    shoulders.scale.set(1.02, 1.06, 0.96);
+    shoulders.position.set(0, 0.2, -0.44);
+    shoulders.castShadow = true;
+    this.bodyGroup.add(shoulders);
+
+    // Hindquarters
+    const rump = new THREE.Mesh(new THREE.SphereGeometry(0.34, 16, 12), this.materials.body);
+    rump.position.set(0, 0.13, 0.54);
+    rump.castShadow = true;
+    this.bodyGroup.add(rump);
+
+    // Mechanical armor ribs / accent bands
+    for (const zPos of [-0.26, 0.06, 0.34]) {
+      const band = new THREE.Mesh(
+        new THREE.TorusGeometry(0.365, 0.024, 8, 22),
+        this.materials.accent,
+      );
+      band.position.set(0, 0.12, zPos);
+      this.bodyGroup.add(band);
+    }
+
+    // Leather saddle pad & cantle
+    const saddleSeat = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.39, 0.39, 0.56, 16, 1, false, -Math.PI * 0.42, Math.PI * 0.84),
+      this.materials.saddle,
+    );
+    saddleSeat.rotation.x = Math.PI / 2;
+    saddleSeat.position.set(0, 0.15, 0.05);
+    this.bodyGroup.add(saddleSeat);
+
+    const cantle = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.15, 0.1), this.materials.saddle);
+    cantle.position.set(0, 0.46, 0.34);
+    cantle.rotation.x = -0.25;
+    this.bodyGroup.add(cantle);
+
+    // Braided bull rope loop & glowing grab handle marker at ropePoint
+    const ropeLoop = new THREE.Mesh(
+      new THREE.TorusGeometry(0.38, 0.032, 10, 24),
+      this.materials.rope,
+    );
+    ropeLoop.position.set(0, 0.13, -0.32);
+    this.bodyGroup.add(ropeLoop);
+
+    const ropeHandle = new THREE.Mesh(
+      new THREE.TorusGeometry(0.085, 0.024, 10, 18, Math.PI),
+      this.materials.rope,
+    );
+    ropeHandle.position.set(0, 0.46, -0.34);
+    ropeHandle.rotation.y = Math.PI / 2;
+    this.bodyGroup.add(ropeHandle);
+
+    // Neck & Head Group (so head nods/snorts on telegraphs)
+    this.headGroup = new THREE.Group();
+    this.headGroup.position.set(0, 0.32, -0.76);
+    this.bodyGroup.add(this.headGroup);
+
+    const neck = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.32, 0.36, 14),
+      this.materials.body,
+    );
+    neck.rotation.x = Math.PI * 0.38;
+    neck.position.set(0, -0.04, 0.1);
+    neck.castShadow = true;
+    this.headGroup.add(neck);
+
+    const skull = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.34, 0.44), this.materials.body);
+    skull.position.set(0, 0.04, -0.14);
+    skull.castShadow = true;
+    this.headGroup.add(skull);
+
+    const snout = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 0.24), this.materials.saddle);
+    snout.position.set(0, -0.05, -0.4);
+    this.headGroup.add(snout);
+
+    // Brass nose ring
+    const noseRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.07, 0.016, 8, 16),
+      this.materials.accent,
+    );
+    noseRing.position.set(0, -0.15, -0.5);
+    this.headGroup.add(noseRing);
+
+    // Glowing LED Eyes
+    const eyeGeo = new THREE.SphereGeometry(0.048, 12, 12);
+    this.leftEye = new THREE.Mesh(eyeGeo, this.materials.eye);
+    this.leftEye.position.set(-0.15, 0.09, -0.34);
+    this.headGroup.add(this.leftEye);
+
+    this.rightEye = new THREE.Mesh(eyeGeo, this.materials.eye);
+    this.rightEye.position.set(0.15, 0.09, -0.34);
+    this.headGroup.add(this.rightEye);
+
+    // Curved segmented horns (left and right)
+    for (const side of [-1, 1]) {
+      const hornGroup = new THREE.Group();
+      hornGroup.position.set(side * 0.19, 0.16, -0.14);
+      hornGroup.rotation.z = side * -0.55;
+      hornGroup.rotation.x = -0.25;
+
+      const hornBase = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.042, 0.062, 0.26, 10),
+        this.materials.horn,
+      );
+      hornBase.position.y = 0.12;
+      hornGroup.add(hornBase);
+
+      const hornTip = new THREE.Mesh(
+        new THREE.ConeGeometry(0.042, 0.28, 10),
+        this.materials.horn,
+      );
+      hornTip.position.set(side * -0.05, 0.34, -0.08);
+      hornTip.rotation.z = side * 0.45;
+      hornTip.rotation.x = -0.55;
+      hornGroup.add(hornTip);
+
+      // Ears below horns
+      const ear = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.06, 0.09), this.materials.body);
+      ear.position.set(side * 0.26, 0.06, -0.06);
+      ear.rotation.z = side * -0.25;
+      this.headGroup.add(ear);
+
+      this.headGroup.add(hornGroup);
+    }
+
+    // Stubby tucked mechanical legs for recognizable silhouette
+    const legGeo = new THREE.CapsuleGeometry(0.085, 0.34, 6, 10);
+    const legPositions = [
+      [-0.28, -0.22, -0.44],
+      [0.28, -0.22, -0.44],
+      [-0.26, -0.22, 0.46],
+      [0.26, -0.22, 0.46],
+    ];
+    for (const [lx, ly, lz] of legPositions) {
+      const leg = new THREE.Mesh(legGeo, this.materials.body);
+      leg.position.set(lx, ly, lz);
+      leg.rotation.x = lz < 0 ? 0.35 : -0.35;
+      this.bodyGroup.add(leg);
+    }
+
+    // Articulated tail
+    this.tailGroup = new THREE.Group();
+    this.tailGroup.position.set(0, 0.24, 0.84);
+    const tailShaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.025, 0.035, 0.44, 8),
+      this.materials.body,
+    );
+    tailShaft.position.set(0, -0.18, 0.1);
+    tailShaft.rotation.x = 0.42;
+    this.tailGroup.add(tailShaft);
+
+    const tailTuft = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.14, 8), this.materials.accent);
+    tailTuft.position.set(0, -0.38, 0.2);
+    tailTuft.rotation.x = Math.PI + 0.4;
+    this.tailGroup.add(tailTuft);
+    this.bodyGroup.add(this.tailGroup);
+  }
+
+  applySkin(skinId) {
+    const skin = BULL_SKINS.find((s) => s.id === skinId) ?? BULL_SKINS[0];
+    this.skinId = skin.id;
+    this.materials.body.color.setHex(skin.bodyColor);
+    this.materials.body.roughness = skin.bodyRoughness;
+    this.materials.body.metalness = skin.bodyMetalness;
+    this.materials.body.emissive.setHex(skin.emissiveColor);
+    this.materials.body.emissiveIntensity = skin.emissiveIntensity;
+
+    this.materials.accent.color.setHex(skin.accentColor);
+    this.materials.accent.emissive.setHex(skin.id === 'neon' ? skin.accentColor : 0x000000);
+    this.materials.accent.emissiveIntensity = skin.id === 'neon' ? 0.75 : 0;
+
+    this.materials.saddle.color.setHex(skin.saddleColor);
+    this.materials.horn.color.setHex(skin.hornColor);
+    this.materials.horn.emissive.setHex(skin.id === 'neon' ? skin.hornColor : 0x000000);
+    this.materials.horn.emissiveIntensity = skin.id === 'neon' ? 0.55 : 0;
+  }
+
+  setRopeGlow(isGrabbed, isWarning = false) {
+    if (isWarning) {
+      this.materials.rope.emissive.setHex(0xff3b30);
+      this.materials.rope.emissiveIntensity = 1.2;
+    } else if (isGrabbed) {
+      this.materials.rope.emissive.setHex(0x22d3ee);
+      this.materials.rope.emissiveIntensity = 0.85;
+    } else {
+      this.materials.rope.emissive.setHex(0x221605);
+      this.materials.rope.emissiveIntensity = 0.2;
+    }
+  }
+
+  configureMode(modeId, dailyDate = getDailyDateString()) {
+    this.modeId = MODES[modeId] ? modeId : 'pro';
+    this.modeConfig = MODES[this.modeId];
+    this.rng =
+      this.modeId === 'daily'
+        ? createSeededRng(`mechbull-daily-${dailyDate}`)
+        : Math.random;
+  }
+
+  resetPose(modeId = this.modeId) {
+    this.configureMode(modeId);
+    this.rideTime = 0;
+    this.intensity = this.modeConfig.baseIntensity;
+    this.yaw = 0;
+    this.pitch = 0;
+    this.roll = 0;
+    this.yawVelocity = 0;
+    this.pitchVelocity = 0;
+    this.rollVelocity = 0;
+    this.verticalOffset = 0;
+    this.spinDir = this.rng() > 0.5 ? 1 : -1;
+    this.phaseOffset = this.rng() * Math.PI * 2;
+    this.activeAttack = null;
+    this.attackPhase = 'idle';
+    this.attackTimer = 0;
+    this.pistonKickCount = 0;
+    this.lastPeriodicKickTime = 0;
+    this.nextAttackTimer =
+      this.modeConfig.attackMinInterval +
+      this.rng() * (this.modeConfig.attackMaxInterval - this.modeConfig.attackMinInterval);
+
+    this._applyTransforms();
+    this._setEyeColor(EYE_IDLE_COLOR, 1.8);
+  }
+
+  _setEyeColor(color, emissiveIntensity = 2.4) {
+    this.materials.eye.color.copy(color);
+    this.materials.eye.emissive.copy(color);
+    this.materials.eye.emissiveIntensity = emissiveIntensity;
+  }
+
+  _startNextAttack() {
+    const roll = this.rng();
+    let attackType = 'whip';
+    if (this.modeId === 'rookie') {
+      attackType = roll < 0.45 ? 'whip' : roll < 0.8 ? 'piston' : 'corkscrew';
+    } else if (this.modeId === 'mad_bull') {
+      attackType = roll < 0.34 ? 'whip' : roll < 0.67 ? 'piston' : 'corkscrew';
+    } else {
+      attackType = roll < 0.38 ? 'whip' : roll < 0.72 ? 'piston' : 'corkscrew';
+    }
+
+    this.activeAttack = attackType;
+    this.attackPhase = 'telegraph';
+    this.attackTimer = 0;
+    this.pistonKickCount = 0;
+    return attackType;
+  }
+
+  update(dt, { active = false, countdown = false, feverActive = false, timeScale = 1 } = {}) {
+    const scaledDt = Math.min(dt, 0.05) * timeScale;
+    let telegraphEvent = null;
+    let kickEvent = false;
+
+    if (!active) {
+      this.idleTime += dt;
+      // Subtle hydraulic breathing in menu / countdown
+      const breathAmp = countdown ? 0.06 : 0.025;
+      const breathSpeed = countdown ? 5.5 : 2.1;
+      this.pitch = THREE.MathUtils.lerp(this.pitch, Math.sin(this.idleTime * breathSpeed) * breathAmp, 0.12);
+      this.roll = THREE.MathUtils.lerp(this.roll, Math.cos(this.idleTime * breathSpeed * 0.7) * breathAmp * 0.6, 0.12);
+      this.yaw = THREE.MathUtils.lerp(this.yaw, 0, 0.08);
+      this.yawVelocity = 0;
+      this.pitchVelocity = 0;
+      this.rollVelocity = 0;
+      this.verticalOffset = Math.sin(this.idleTime * breathSpeed) * 0.02;
+      this.headGroup.rotation.x = countdown ? -0.18 + Math.sin(this.idleTime * 9) * 0.06 : 0;
+      this.tailGroup.rotation.z = Math.sin(this.idleTime * 3.2) * 0.25;
+      this._setEyeColor(countdown ? EYE_ATTACK_COLORS.whip : EYE_IDLE_COLOR, countdown ? 2.8 : 1.8);
+      this._applyTransforms();
+      return this.getTelemetry({ telegraphEvent, kickEvent });
+    }
+
+    // Slow-mo telegraphing during Fever Mode makes reading named attacks extra rewarding
+    const attackDt =
+      feverActive && this.attackPhase === 'telegraph' ? scaledDt * 0.62 : scaledDt;
+
+    this.rideTime += scaledDt;
+    const cfg = this.modeConfig;
+    this.intensity = Math.min(cfg.maxIntensity, cfg.baseIntensity + this.rideTime * cfg.rampRate);
+
+    const prevPitch = this.pitch;
+    const prevRoll = this.roll;
+
+    let targetPitch = 0;
+    let targetRoll = 0;
+    let targetYawVel = 0;
+    let targetVertical = 0;
+
+    if (!this.activeAttack) {
+      this.nextAttackTimer -= scaledDt;
+      if (this.nextAttackTimer <= 0) {
+        telegraphEvent = this._startNextAttack();
+      }
+    }
+
+    if (this.activeAttack) {
+      this.attackTimer += attackDt;
+      const telegraphDuration = this.activeAttack === 'piston' ? 0.42 : 0.45;
+      const executeDuration =
+        this.activeAttack === 'whip' ? 1.55 : this.activeAttack === 'piston' ? 1.65 : 2.1;
+
+      if (this.attackPhase === 'telegraph') {
+        const pulse = 0.5 + 0.5 * Math.sin(this.attackTimer * 36);
+        this._setEyeColor(EYE_ATTACK_COLORS[this.activeAttack], 2.4 + pulse * 2.2);
+        // Brief crouch + snort nod
+        targetPitch = 0.24;
+        targetRoll = Math.sin(this.attackTimer * 24) * 0.05;
+        targetYawVel = this.yawVelocity * 0.25;
+        targetVertical = -0.09;
+        this.headGroup.rotation.x = 0.28;
+
+        if (this.attackTimer >= telegraphDuration) {
+          this.attackPhase = 'execute';
+          this.attackTimer = 0;
+          if (this.activeAttack === 'whip') {
+            this.spinDir *= -1;
+            kickEvent = true;
+          }
+        }
+      } else if (this.attackPhase === 'execute') {
+        const t = this.attackTimer;
+        const progress = Math.min(1, t / executeDuration);
+        this._setEyeColor(EYE_ATTACK_COLORS[this.activeAttack], 3.6);
+        this.headGroup.rotation.x = -0.15;
+
+        if (this.activeAttack === 'whip') {
+          // Fast spin reversal burst
+          const env = Math.sin(progress * Math.PI);
+          targetYawVel = this.spinDir * (2.25 + this.intensity * 1.45) * (0.45 + 0.75 * env);
+          targetRoll = -this.spinDir * (0.28 + this.intensity * 0.16) * env;
+          targetPitch = Math.sin(t * 9.5) * 0.22 * this.intensity;
+          targetVertical = Math.sin(t * 10) * 0.05;
+        } else if (this.activeAttack === 'piston') {
+          // Rapid triple pitch-buck combo
+          const cycle = progress * 3;
+          const kickIndex = Math.floor(cycle) + 1;
+          if (kickIndex > this.pistonKickCount && kickIndex <= 3) {
+            this.pistonKickCount = kickIndex;
+            kickEvent = true;
+          }
+          const wave = Math.sin(cycle * Math.PI * 2);
+          targetPitch = wave * (0.44 + this.intensity * 0.14);
+          targetRoll = Math.cos(cycle * Math.PI * 2) * 0.14;
+          targetYawVel = this.spinDir * (0.55 + this.intensity * 0.5);
+          targetVertical = Math.max(0, -wave) * 0.14;
+        } else {
+          // Corkscrew: tight spin paired with alternating roll waves
+          const env = Math.sin(progress * Math.PI);
+          targetYawVel = this.spinDir * (2.0 + this.intensity * 1.25) * (0.5 + 0.6 * env);
+          targetRoll = Math.sin(t * 8.2) * (0.36 + this.intensity * 0.15);
+          targetPitch = Math.cos(t * 6.4) * (0.24 + this.intensity * 0.1);
+          targetVertical = Math.sin(t * 8.2) * 0.06;
+        }
+
+        if (t >= executeDuration) {
+          this.activeAttack = null;
+          this.attackPhase = 'idle';
+          this.attackTimer = 0;
+          const speedScale = Math.max(0.62, 1.08 - this.intensity * 0.34);
+          this.nextAttackTimer =
+            (cfg.attackMinInterval +
+              this.rng() * (cfg.attackMaxInterval - cfg.attackMinInterval)) *
+            speedScale;
+          this._setEyeColor(EYE_IDLE_COLOR, 2.0);
+        }
+      }
+    } else {
+      // Base layered rodeo motion scaled by mode
+      const t = this.rideTime + this.phaseOffset;
+      const feverDamp = feverActive ? 0.85 : 1.0;
+
+      if (this.modeId === 'rookie') {
+        targetYawVel = this.spinDir * (0.65 + 0.55 * Math.sin(t * 0.7)) * this.intensity * 1.65;
+        targetPitch = Math.sin(t * 2.5) * 0.24 * this.intensity;
+        targetRoll = Math.cos(t * 1.9) * 0.2 * this.intensity;
+      } else if (this.modeId === 'mad_bull') {
+        const flip = Math.sin(t * 0.95) >= 0 ? 1 : -1;
+        targetYawVel =
+          flip * this.spinDir * (1.2 + 0.85 * Math.sin(t * 1.65)) * this.intensity * 1.55;
+        targetPitch =
+          (Math.sin(t * 4.2) * 0.28 + Math.sin(t * 7.1) * 0.14) * this.intensity;
+        targetRoll =
+          (Math.cos(t * 3.6) * 0.26 + Math.sin(t * 5.8) * 0.12) * this.intensity;
+      } else {
+        // Pro & Daily: layered sine-wave spins + periodic buck kicks
+        targetYawVel =
+          this.spinDir *
+          (0.85 + 0.75 * Math.sin(t * 0.85) + 0.35 * Math.cos(t * 1.9)) *
+          this.intensity *
+          1.55;
+        targetPitch =
+          (Math.sin(t * 3.3) * 0.25 + Math.sin(t * 5.7) * 0.11) * this.intensity;
+        targetRoll =
+          (Math.cos(t * 2.7) * 0.23 + Math.sin(t * 4.4) * 0.09) * this.intensity;
+      }
+
+      // Periodic buck kick outside named attacks
+      const kickInterval = this.modeId === 'rookie' ? 4.8 : this.modeId === 'mad_bull' ? 2.4 : 3.2;
+      if (this.rideTime - this.lastPeriodicKickTime >= kickInterval) {
+        this.lastPeriodicKickTime = this.rideTime;
+        kickEvent = true;
+      }
+      const sinceKick = this.rideTime - this.lastPeriodicKickTime;
+      if (sinceKick < 0.38) {
+        const kickWave = Math.sin((sinceKick / 0.38) * Math.PI);
+        targetPitch -= kickWave * (0.24 + this.intensity * 0.14);
+        targetVertical += kickWave * 0.11;
+      }
+
+      targetYawVel *= feverDamp;
+      targetPitch *= feverDamp;
+      targetRoll *= feverDamp;
+      this.headGroup.rotation.x = THREE.MathUtils.lerp(this.headGroup.rotation.x, -targetPitch * 0.5, 0.15);
+      this._setEyeColor(EYE_IDLE_COLOR, 1.9 + this.intensity * 0.6);
+    }
+
+    const blend = Math.min(1, scaledDt * 9.5);
+    this.yawVelocity = THREE.MathUtils.lerp(this.yawVelocity, targetYawVel, blend);
+    this.pitch = THREE.MathUtils.lerp(this.pitch, targetPitch, blend);
+    this.roll = THREE.MathUtils.lerp(this.roll, targetRoll, blend);
+    this.verticalOffset = THREE.MathUtils.lerp(this.verticalOffset, targetVertical, blend);
+
+    this.yaw += this.yawVelocity * scaledDt;
+    this.pitchVelocity = scaledDt > 0 ? (this.pitch - prevPitch) / scaledDt : 0;
+    this.rollVelocity = scaledDt > 0 ? (this.roll - prevRoll) / scaledDt : 0;
+
+    this.tailGroup.rotation.z = Math.sin(this.rideTime * 11) * (0.35 + this.intensity * 0.45);
+    this._applyTransforms();
+
+    return this.getTelemetry({ telegraphEvent, kickEvent });
+  }
+
+  _applyTransforms() {
+    this.yawPivot.rotation.y = this.yaw;
+    this.yawPivot.position.y = 0.92 + this.verticalOffset;
+    this.motionPivot.rotation.x = this.pitch;
+    this.motionPivot.rotation.z = this.roll;
+  }
+
+  getTelemetry({ telegraphEvent = null, kickEvent = false } = {}) {
+    return {
+      modeId: this.modeId,
+      modeConfig: this.modeConfig,
+      intensity: this.intensity,
+      yaw: this.yaw,
+      pitch: this.pitch,
+      roll: this.roll,
+      yawVelocity: this.yawVelocity,
+      pitchVelocity: this.pitchVelocity,
+      rollVelocity: this.rollVelocity,
+      activeAttack: this.activeAttack,
+      attackPhase: this.attackPhase,
+      attackLabel: this.activeAttack ? ATTACK_LABELS[this.activeAttack] : null,
+      telegraphEvent,
+      kickEvent,
+    };
+  }
+}

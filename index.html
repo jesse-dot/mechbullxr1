@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mech Bull XR — WebXR Arcade Rodeo</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1120'/%3E%3Cpath d='M12 18c4 10 10 14 20 14s16-4 20-14c-2 16-8 24-20 26-12-2-18-10-20-26z' fill='%23facc15'/%3E%3Ccircle cx='25' cy='38' r='4' fill='%23ef4444'/%3E%3Ccircle cx='39' cy='38' r='4' fill='%23ef4444'/%3E%3C/svg%3E">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-panel: rgba(11, 17, 32, 0.82);
+      --border-panel: rgba(250, 204, 21, 0.42);
+      --text-primary: #f8fafc;
+      --text-muted: #94a3b8;
+      --accent-gold: #facc15;
+      --accent-cyan: #38bdf8;
+      --accent-green: #22c55e;
+      --accent-red: #ef4444;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0b0e17;
+      color: var(--text-primary);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    #viewport {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    #hudOverlay {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      z-index: 10;
+      width: min(350px, calc(100vw - 28px));
+      background: var(--bg-panel);
+      border: 1px solid var(--border-panel);
+      border-radius: 14px;
+      padding: 14px 16px;
+      backdrop-filter: blur(10px);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      pointer-events: auto;
+    }
+
+    #hudOverlay[hidden] {
+      display: none;
+    }
+
+    .hud-header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+      padding-bottom: 8px;
+    }
+
+    .hud-header h1 {
+      margin: 0;
+      font-size: 1.05rem;
+      letter-spacing: 0.06em;
+      color: var(--accent-gold);
+      text-transform: uppercase;
+    }
+
+    .hud-tag {
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: var(--accent-cyan);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .hud-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .stat-card {
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      border-radius: 10px;
+      padding: 7px 8px;
+    }
+
+    .stat-label {
+      display: block;
+      font-size: 0.65rem;
+      font-weight: 700;
+      color: var(--text-muted);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .stat-value {
+      display: block;
+      margin-top: 2px;
+      font-size: 1.05rem;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-primary);
+    }
+
+    .hud-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
+      padding: 7px 10px;
+      border-radius: 9px;
+      background: rgba(15, 23, 42, 0.72);
+      font-size: 0.82rem;
+    }
+
+    #status {
+      font-weight: 800;
+      color: var(--status-color, var(--accent-cyan));
+      text-align: right;
+    }
+
+    .hud-actions {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .hud-actions button {
+      flex: 1;
+      appearance: none;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      padding: 9px 12px;
+      font-size: 0.85rem;
+      font-weight: 800;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+      transition: transform 0.12s ease, opacity 0.15s ease, background-color 0.15s ease;
+    }
+
+    .hud-actions button:active:not(:disabled) {
+      transform: scale(0.97);
+    }
+
+    .hud-actions button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    #startBtn {
+      background: var(--accent-green);
+      color: #052e16;
+    }
+
+    #resetBtn {
+      background: rgba(30, 41, 59, 0.92);
+      border-color: rgba(148, 163, 184, 0.35);
+      color: var(--text-primary);
+    }
+
+    .controls-legend {
+      margin: 0;
+      font-size: 0.74rem;
+      line-height: 1.45;
+      color: var(--text-muted);
+    }
+
+    .controls-legend kbd {
+      display: inline-block;
+      padding: 1px 5px;
+      border-radius: 4px;
+      border: 1px solid rgba(148, 163, 184, 0.4);
+      background: rgba(30, 41, 59, 0.9);
+      color: var(--text-primary);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.7rem;
+    }
+  </style>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <main id="viewport" aria-label="Mech Bull XR 3D Arena"></main>
+
+  <aside id="hudOverlay" aria-label="Desktop Ride HUD">
+    <header class="hud-header">
+      <h1>Mech Bull XR</h1>
+      <span class="hud-tag">Quest 3 WebXR</span>
+    </header>
+
+    <div class="hud-grid">
+      <div class="stat-card">
+        <span class="stat-label">Time</span>
+        <span id="time" class="stat-value">0.0s</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Grip</span>
+        <span id="grip" class="stat-value">100%</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Intensity</span>
+        <span id="intensity" class="stat-value">25%</span>
+      </div>
+    </div>
+
+    <div class="hud-row">
+      <span class="stat-label">Score</span>
+      <strong id="score">0 (1.0x)</strong>
+    </div>
+
+    <div class="hud-row" aria-live="polite">
+      <span class="stat-label">Status</span>
+      <span id="status">SELECT MODE &amp; START</span>
+    </div>
+
+    <div class="hud-actions">
+      <button id="startBtn" type="button">Start Ride</button>
+      <button id="resetBtn" type="button">Reset Menu</button>
+    </div>
+
+    <p class="controls-legend">
+      <kbd>WASD</kbd>/<kbd>Arrows</kbd> Lean &bull;
+      <kbd>Space</kbd> Toggle Rope &bull;
+      <kbd>E</kbd> Raise/Swipe Hand &bull;
+      <kbd>R</kbd> Quick Retry
+    </p>
+  </aside>
+
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
