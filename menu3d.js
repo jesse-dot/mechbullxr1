@@ -597,6 +597,11 @@ export class DiegeticMenu3D {
     this.refresh();
   }
 
+  setGhostInfo(info) {
+    this.ghostInfo = info || { hasGhost: false, duration: 0, score: 0 };
+    this.refresh();
+  }
+
   setThemeInfo(info) {
     if (info) this.themeInfo = info;
     this.refresh();
@@ -633,7 +638,12 @@ export class DiegeticMenu3D {
     this.themeButton.sub = this.themeInfo.name;
 
     this.ghostButton.label = this.ghostEnabled ? 'GHOST: ON' : 'GHOST: OFF';
-    this.ghostButton.sub = this.ghostEnabled ? 'Racing Personal Best' : 'Hidden';
+    const gInfo = this.ghostInfo;
+    this.ghostButton.sub = !this.ghostEnabled
+      ? 'Hidden'
+      : gInfo?.hasGhost
+        ? `PB ${gInfo.duration.toFixed(1)}s`
+        : 'No PB Yet';
     this.ghostButton.accent = this.ghostEnabled ? '#22d3ee' : '#64748b';
 
     this.muteButton.label = this.audioMuted ? 'AUDIO: OFF' : 'AUDIO: ON';

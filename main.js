@@ -116,7 +116,7 @@ function init() {
   const bull = new MechanicalBull();
   scene.add(bull.root);
 
-  const ghost = new GhostRiderSystem(bull.saddleAnchor);
+  const ghost = new GhostRiderSystem(scene, bull.saddleAnchor);
   const jumbotron = new ArenaJumbotron(scene, bull.saddleAnchor);
   const events = new TokenEventManager(scene);
   const hud = new DiegeticHUD(scene);
@@ -428,7 +428,7 @@ function init() {
     });
 
     game.update(dt);
-    jumbotron.render(renderer, now / 1000);
+    jumbotron.render(renderer, now / 1000, ghost);
     renderer.render(scene, camera);
   });
 

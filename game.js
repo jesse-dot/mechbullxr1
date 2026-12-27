@@ -92,6 +92,7 @@ export class GameManager {
     this.menu.setMode(this.modeId);
     this.menu.setCustomPreset(this.customPreset);
     this.menu.setGhostEnabled(this.ghost?.isEnabled() ?? true);
+    this.menu.setGhostInfo(this.ghost?.getSavedInfo(this.modeId));
     this.menu.setThemeInfo(this.progression.getThemeInfo());
     this.menu.setState('MENU');
     this.rider.placeAtSpectatorSpot();
@@ -103,6 +104,7 @@ export class GameManager {
     this.modeId = modeId;
     this.bull.configureMode(modeId, this.progression.getDailyDate(), this.customPreset);
     this.menu.setMode(modeId);
+    this.menu.setGhostInfo(this.ghost?.getSavedInfo(modeId));
     if (this.state === 'MENU') {
       this.statusText = `${MODES[modeId].label} READY`;
       this._syncDomHud(this.bull.intensity);
@@ -334,6 +336,7 @@ export class GameManager {
     }
 
     const savedGhost = this.ghost?.finishRide(this.modeId, this.score, this.rideTime) ?? false;
+    this.menu.setGhostInfo(this.ghost?.getSavedInfo(this.modeId));
 
     const record = this.progression.recordRide({
       mode: this.modeId,
@@ -532,7 +535,18 @@ export class GameManager {
 
     // Update Ghost Rider recording/playback & Jumbotron silhouette
     const worldPose = this.rider.getWorldPose();
-    this.ghost?.update(safeDt, this.rideTime, worldPose);
+    const normalizedPose = this.rider.getNormalizedRiderPose();
+    const ghostResult = this.ghost?.update(
+      safeDt,
+      this.rideTime,
+      telemetry,
+      normalizedPose,
+      worldPose.headPos,
+    );
+    if (ghostResult?.beatGhost) {
+      this.audio.playClutchSave();
+      this.hud.spawnPopup('⚡ BEAT GHOST PB!', { color: '#22d3ee', scale: 1.25 });
+    }
     this.jumbotron?.updateRiderSilhouette(true, worldPose);
 
     this.rideTime += safeDt;

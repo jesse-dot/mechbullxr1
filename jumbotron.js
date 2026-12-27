@@ -169,7 +169,7 @@ export class ArenaJumbotron {
     this.proxyRightHand.position.copy(this._localPos);
   }
 
-  render(renderer, timeSeconds = 0) {
+  render(renderer, timeSeconds = 0, ghost = null) {
     // Update every other frame to keep Quest 3 GPU load light
     this.frameCounter = (this.frameCounter + 1) % 2;
     if (this.frameCounter !== 0) return;
@@ -185,6 +185,7 @@ export class ArenaJumbotron {
     const prevShadowAuto = renderer.shadowMap.autoUpdate;
 
     this.screenMesh.visible = false;
+    ghost?.setThirdPersonOverride(true);
     renderer.xr.enabled = false;
     renderer.shadowMap.autoUpdate = false;
     renderer.setRenderTarget(this.renderTarget);
@@ -194,6 +195,7 @@ export class ArenaJumbotron {
     renderer.setRenderTarget(prevTarget);
     renderer.shadowMap.autoUpdate = prevShadowAuto;
     renderer.xr.enabled = prevXrEnabled;
+    ghost?.setThirdPersonOverride(false);
     this.screenMesh.visible = true;
   }
 }

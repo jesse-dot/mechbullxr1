@@ -240,24 +240,81 @@ export class BullRider {
   }
 
   getWorldPose() {
+    this.rig.updateMatrixWorld(true);
     if (this.isVRPresenting()) {
       const xrCam = this.renderer.xr.getCamera();
+      xrCam.updateMatrixWorld(true);
       xrCam.getWorldPosition(this._poseHeadPos);
       xrCam.getWorldQuaternion(this._poseHeadQuat);
-      this.controllers[0].getWorldPosition(this._poseLeftHandPos);
-      this.controllers[1].getWorldPosition(this._poseRightHandPos);
+
+      this.controllers[0].updateMatrixWorld(true);
+      this.controllers[1].updateMatrixWorld(true);
+      if (this.controllers[0].position.lengthSq() > 0.0001) {
+        this.controllers[0].getWorldPosition(this._poseLeftHandPos);
+      } else {
+        this._poseLeftHandPos.set(-0.16, 0.45, -0.34).applyMatrix4(this.rig.matrixWorld);
+      }
+      if (this.controllers[1].position.lengthSq() > 0.0001) {
+        this.controllers[1].getWorldPosition(this._poseRightHandPos);
+      } else {
+        this._poseRightHandPos.set(0.16, 0.45, -0.34).applyMatrix4(this.rig.matrixWorld);
+      }
     } else {
+      this.camera.updateMatrixWorld(true);
       this.camera.getWorldPosition(this._poseHeadPos);
       this.camera.getWorldQuaternion(this._poseHeadQuat);
-      // Desktop left hand near ropePoint, right hand either on rope or at desktopFreeHandMesh
-      this._poseLeftHandPos.copy(this._ropePos);
+
+      // Left hand grips left side of rope or lifts out slightly when released via Space
+      if (this.desktopLeftGrab) {
+        this._poseLeftHandPos.set(-0.11, 0.46, -0.34).applyMatrix4(this.rig.matrixWorld);
+      } else {
+        this._poseLeftHandPos
+          .set(-0.44 + this.desktopLean.x * 0.18, 0.96, -0.18)
+          .applyMatrix4(this.rig.matrixWorld);
+      }
+
+      // Right hand grips right side of rope or tracks visible swipe sphere when pressing E
       if (this.desktopFreeHandMesh.visible) {
+        this.desktopFreeHandMesh.updateMatrixWorld(true);
         this.desktopFreeHandMesh.getWorldPosition(this._poseRightHandPos);
       } else {
-        this._poseRightHandPos.copy(this._ropePos);
+        this._poseRightHandPos.set(0.11, 0.46, -0.34).applyMatrix4(this.rig.matrixWorld);
       }
     }
     return this._worldPose;
+  }
+
+  // Normalized pose relative to the damped rider saddle frame (consistent across seated, standing, and desktop)
+  getNormalizedRiderPose() {
+    this.getWorldPose();
+    const invRig = new THREE.Matrix4().copy(this.rig.matrixWorld).invert();
+    const rigQuatInv = new THREE.Quaternion();
+    this.rig.getWorldQuaternion(rigQuatInv).invert();
+
+    const headLocal = this._poseHeadPos.clone().applyMatrix4(invRig);
+    const leftLocal = this._poseLeftHandPos.clone().applyMatrix4(invRig);
+    const rightLocal = this._poseRightHandPos.clone().applyMatrix4(invRig);
+    const headQuatLocal = rigQuatInv.multiply(this._poseHeadQuat);
+
+    if (this.isVRPresenting()) {
+      // Shift VR head/hands by calibrated seatHeightOffset so seated & standing share identical saddle space
+      headLocal.x -= this.neutralHeadLocal.x;
+      headLocal.y += this.seatHeightOffset;
+      headLocal.z -= this.neutralHeadLocal.z;
+      leftLocal.x -= this.neutralHeadLocal.x;
+      leftLocal.y += this.seatHeightOffset;
+      leftLocal.z -= this.neutralHeadLocal.z;
+      rightLocal.x -= this.neutralHeadLocal.x;
+      rightLocal.y += this.seatHeightOffset;
+      rightLocal.z -= this.neutralHeadLocal.z;
+    }
+
+    return {
+      headPos: headLocal,
+      headQuat: headQuatLocal,
+      leftHandPos: leftLocal,
+      rightHandPos: rightLocal,
+    };
   }
 
   update(dt, bull, bullTelemetry, state) {
